@@ -1,0 +1,1 @@
+ # Lista de bibliotecas (numpy, scipy, sounddevice, pyside6...)
