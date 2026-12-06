@@ -1,1 +1,119 @@
  # Lista de bibliotecas (numpy, scipy, sounddevice, pyside6...)
+
+cffi==2.1.1
+numpy==2.5.5
+pycparser==3.12
+scipy==1.18.1
+sounddevice==0.5.6
+
+1. NumPy — O Motor Matemático
+    Em áudio a 44.100 Hz, o Python puro é lento demais para fazer um laço for amostra por amostra. 
+    O NumPy resolve isso executando operações matemáticas em blocos inteiros de uma só vez, 
+    usando código C compilado por baixo dos panos (vetorização). 
+    Ele será usado em praticamente todos os arquivos de processamento/
+
+
+2. sounddevice — A Ponte com o Hardware de Áudio
+    O sounddevice faz a interface entre o Python e a biblioteca C PortAudio, 
+    conversando diretamente com o driver da sua placa de som (WASAPI, ASIO, CoreAudio, ALSA). 
+    Ele vive isolado dentro de audio/motor_audio.py
+
+    - Como ele conversa com o resto do código
+        Ele não funciona com while True puxando som. 
+        Ele trabalha com Callback (inversão de controle): você entrega uma função para o sounddevice 
+        e o próprio driver de áudio chama essa função a cada 5,8 ms (para blocos de 256 amostras a 44.1 kHz) 
+        entregando indata (array NumPy da guitarra) e exigindo que você 
+        preencha outdata (array NumPy que vai para a caixa)
+
+
+3. SciPy (scipy.signal e scipy.io) — O Laboratório Clássico de PDS
+    Se o NumPy é a calculadora científica, o SciPy é o livro inteiro de Processamento Digital de Sinais 
+    já implementado e otimizado em C/Fortran. Você vai usá-lo em manipulador_wav.py, simulador_gabinete.py, 
+    equalizadores e filtros de ruído.
+
+
+4. pedalboard (Spotify) — A Ponte C++ para VST3 e Modelos .nam
+    Escrever redes neurais de amplificadores (.nam) ou reverbs algorítmicos pesados em Python puro ultrapassaria 
+    o limite de 5,8 ms por bloco. A biblioteca pedalboard do Spotify roda em C++ puro, 
+    libera o GIL do Python e permite hospedar plugins .vst3 (como o Neural Amp Modeler) 
+    dentro do seu carregador_nam.py, além de oferecer uma convolução de IR ultrarrápida 
+    se precisar comparar desempenho.   
+
+    - Como ela conversa com o resto do código
+        Ela recebe um array numpy (float32), processa em C++ e devolve um array numpy (float32). 
+        Por isso, um efeito baseado em pedalboard se encaixa perfeitamente dentro da mesma classe EfeitoBase 
+        que seus efeitos feitos à mão no NumPy.   
+
+
+5. PySide6 (Qt) — A Interface Gráfica e o Controle de Eventos
+    O PySide6 é o binding oficial do framework Qt6 para Python. 
+    Ele cuida de toda a pasta interface/: janelas, cartões de pedais, botões, knobs giratórios, 
+    estilos escuros (.qss) inspirados no Tone 3000 e carregamento de telas desenhadas no Qt Designer (.ui).
+
+    Como ele conversa com o Motor de Áudio
+        A interface nunca chama o callback de áudio diretamente e o callback de áudio nunca mexe em um 
+        widget da tela (fazer isso trava e fecha o programa imediatamente). A conversa acontece em mão 
+        dupla de forma segura:
+
+        1. UI -> Áudio (Signals & Slots): 
+            Quando o usuário gira um QDial (knob), o PySide6 dispara um sinal que apenas altera um número 
+            float no objeto do efeito (ex: drive.ganho = 4.5). Na próxima passada (5 ms depois), 
+            o callback já lê o novo valor.
+
+        2. Áudio -> UI (QTimer):
+            Um relógio (QTimer) dispara a cada 33 ms (~30 FPS) na thread da interface, vai lá no MotorAudio, 
+            copia os últimos 4096 pontos do buffer circular, calcula o afinador/FFT e atualiza a tela.
+
+
+6. PyQtGraph — Os Gráficos em Tempo Real (Osciloscópio e Espectro)
+    O Matplotlib foi feito para gráficos estáticos de artigos científicos e leva dezenas de milissegundos 
+    para redesenhar uma tela — se você colocá-lo dentro de um QTimer de 30 FPS, sua interface vai congelar. 
+    O PyQtGraph foi construído diretamente sobre o motor gráfico do Qt (e opcionalmente OpenGL), atualizando 
+    milhares de pontos em menos de 1 ms. Ele fica em interface/componentes/grafico_sinal.py
+
+    Como ele conversa com o PySide6 e NumPy
+        Um gráfico do PyQtGraph (pg.PlotWidget) é um widget nativo do Qt: você simplesmente 
+        faz layout.addWidget(meu_grafico) dentro de qualquer tela do PySide6 e passa vetores NumPy para 
+        ele desenhar.
+
+    
+7. librosa e Matplotlib — A Bancada de Validação e o Artigo Técnico
+    Essas duas bibliotecas nunca entram no seu programa principal em tempo real (principal.py). 
+    Elas moram exclusivamente na pasta testes_validacao/ para provar matematicamente que seus 
+    algoritmos funcionam e gerar as figuras do relatório.
+
+    librosa (Seu "Gabarito" de Áudio)
+        No arquivo validar_afinador.py, você precisa provar que o afinador que você programou na mão 
+        com NumPy é preciso. O librosa serve como referência comercial/acadêmica.
+
+    Matplotlib (Gráficos de Qualidade Editorial)
+        No arquivo gerar_figuras_artigo.py, você usa o Matplotlib para salvar imagens vetoriais ou em 
+        alta resolução (300 DPI) comparando entrada vs. saída, surgimento de harmônicos do Drive e 
+        resposta do Cabinet IR.
+
+
+=====================================================
+  MAPA GERAL DE INTEGRAÇÃO NO CONVOLVE
+=====================================================
++----------------------+---------------------------------------------+-----------------------------------------+-----------------------------------+----------------------------------------------------------+
+| BIBLIOTECA           | ONDE MORA NO PROJETO                        | RECEBE                                  | ENTREGA                           | REGRA CRÍTICA                                            |
++----------------------+---------------------------------------------+-----------------------------------------+-----------------------------------+----------------------------------------------------------+
+| sounddevice          | audio/motor_audio.py                        | Áudio do driver (P10) e arrays          | Arrays float32 (256 amostras)     | Zero alocações pesadas ou print() dentro do callback     |
+|                      |                                             | processados                             |                                   |                                                          |
++----------------------+---------------------------------------------+-----------------------------------------+-----------------------------------+----------------------------------------------------------+
+| NumPy                | processamento/ (todo)                       | Arrays float32                          | Arrays float32, FFT,              | Vetorize sempre; nunca faça laço 'for' amostra por       |
+|                      |                                             |                                         | autocorrelação                    | amostra                                                  |
++----------------------+---------------------------------------------+-----------------------------------------+-----------------------------------+----------------------------------------------------------+
+| SciPy                | manipulador_wav.py, filtros e               | Arquivos .wav e arrays float32          | Sinais filtrados / convoluídos    | Salve e passe o estado (zi) entre blocos nos filtros     |
+|                      | simulador_gabinete.py                       |                                         |                                   |                                                          |
++----------------------+---------------------------------------------+-----------------------------------------+-----------------------------------+----------------------------------------------------------+
+| pedalboard           | carregador_nam.py                           | Arrays float32 + arquivos .vst3 / .nam  | Arrays float32 processados em C++ | Sempre use reset=False e importe antes do Qt (Windows)   |
++----------------------+---------------------------------------------+-----------------------------------------+-----------------------------------+----------------------------------------------------------+
+| PySide6              | interface/                                  | Cliques/knobs do usuário e QTimer       | Alteração de atributos nos        | Nunca altere widgets de dentro do callback de áudio      |
+|                      |                                             |                                         | efeitos e UI                      |                                                          |
++----------------------+---------------------------------------------+-----------------------------------------+-----------------------------------+----------------------------------------------------------+
+| PyQtGraph            | grafico_sinal.py, painel_afinador.py        | Vetores X e Y do NumPy (a ~30 FPS)      | Curvas renderizadas na janela Qt  | Use .setData() na curva existente; trave os eixos        |
++----------------------+---------------------------------------------+-----------------------------------------+-----------------------------------+----------------------------------------------------------+
+| librosa / Matplotlib | testes_validacao/                           | Arquivos .wav gravados offline          | Métricas de erro (cents) e        | Mantenha 100% fora do fluxo de áudio em tempo real       |
+|                      |                                             |                                         | figuras .png em 300 DPI           |                                                          |
++----------------------+---------------------------------------------+-----------------------------------------+-----------------------------------+----------------------------------------------------------+

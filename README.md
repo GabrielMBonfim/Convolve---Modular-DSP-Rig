@@ -7,5 +7,5 @@ Plataforma desktop em Python para processamento de instrumentos em tempo real co
 # Preparar o ambiente Python (Ambiente Virtual)
 python -m venv venv
 .\venv\Scripts\Activate
-pip install numpy scipy sounddevice
+pip install numpy scipy sounddevice     ---- apenas para a etapa 1
 pip freeze > requirements.txt
