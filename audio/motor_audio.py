@@ -1,7 +1,12 @@
 # Stream em tempo real (sounddevice) e monitor de latência
 
 import sounddevice as sd
-import numpy  # evita engasgos de importação
+import numpy as np  # evita engasgos de importação
+
+import sys
+import os
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+from processamento.afinador import estimar_frequencia_autocorrelacao, frequencia_para_nota
 
 
 def selecionar_dispositivo(tipo, api_alvo="Windows WDM-KS"):
@@ -33,20 +38,55 @@ def selecionar_dispositivo(tipo, api_alvo="Windows WDM-KS"):
 '''
 usando Windows WDM-KS (Kernel Streaming). 
 Ele conversa ainda mais direto com o hardware do que o WASAPI e 
-costuma derrubar a latência total para abaixo de 15 ms.
+derruba a latência total para abaixo de 15 ms.
 '''
 
 taxa_amostragem = 44100
 tamanho_buffer = 512        # amostras testar 256
 canais = 2                 # 
 
+buffer_afinador = np.zeros(4096)
+contador = 0
+
+historico_freq = []     # para deixar o afinador macio
+
 def callback(indata, outdata, frames, time, status):
+    global buffer_afinador, contador, historico_freq      # serve para alterar as variaveis globais
+    
     if status:
         print(status)
+    sinal = indata[:, 1]
     outdata[:, 0] = indata[:, 1]
     outdata[:, 1] = indata[:, 1]
     
-if __name__ == "__main__": # garante que o menu só rode quando você executar o motor_audio.py diretamente
+    #atualiza o buffer acumulador
+    buffer_afinador = np.roll(buffer_afinador, -frames)
+    buffer_afinador[-frames:] = sinal
+    
+    # roda o afinador a cada 15 blocos (~10 vezes por segundo)
+    contador += 1
+    if contador >= 10:
+        contador = 0
+        freq = estimar_frequencia_autocorrelacao(buffer_afinador, taxa_amostragem)
+
+        if freq is not None:
+            historico_freq.append(freq)
+            
+            if len(historico_freq) > 3:     # mantem a lista em 3 freq
+                historico_freq.pop(0)
+                
+            freq_estavel = np.median(historico_freq)    # calcula a mediana, evita erros de intrusos5
+            
+            
+            resultado = frequencia_para_nota(freq_estavel)
+            print(f"\r{resultado}  ({freq:.1f} Hz)      ", end="", flush=True)
+        else:
+            historico_freq.clear()      # limpa lista 
+            print(f"\r--- (silêncio)                      ", end="", flush=True)
+    
+    
+    
+if __name__ == "__main__": # garante que o menu só rode quando executar o motor_audio.py diretamente
     
     id_entrada = selecionar_dispositivo('entrada')
     id_saida = selecionar_dispositivo('saida')
