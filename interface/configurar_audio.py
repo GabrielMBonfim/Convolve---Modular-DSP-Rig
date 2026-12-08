@@ -1,0 +1,134 @@
+from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QFormLayout,
+                               QLabel, QComboBox, QPushButton, QMessageBox)
+from audio import motor_audio
+from interface.ponte_audio import abrir_stream
+
+
+class ConfigurarAudio(QDialog):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle('Convolve - Configuração de áudio')
+        self.setMinimumWidth(530)
+        self.stream = None
+        self.config = None
+
+        layout = QVBoxLayout(self)
+        titulo = QLabel('CONVOLVE.')
+        titulo.setObjectName('brand')
+        layout.addWidget(titulo)
+        layout.addWidget(QLabel('Selecione os dispositivos antes de iniciar.'))
+
+        form = QFormLayout()
+        self.api = QComboBox()
+        self.taxa = QComboBox()
+        self.taxa.addItem('44100 Hz', 44100)
+        self.taxa.addItem('48000 Hz', 48000)
+        self.entrada = QComboBox()
+        self.saida = QComboBox()
+        self.canal = QComboBox()
+        form.addRow('API de áudio', self.api)
+        form.addRow('Entrada', self.entrada)
+        form.addRow('Canal da guitarra', self.canal)
+        form.addRow('Saída', self.saida)
+        form.addRow('Taxa de amostragem', self.taxa)
+        form.addRow('Buffer', QLabel(f'{motor_audio.tamanho_buffer} amostras'))
+        layout.addLayout(form)
+
+        self.aviso = QLabel('Use fones de ouvido ou uma interface de áudio para evitar microfonia.')
+        self.aviso.setWordWrap(True)
+        layout.addWidget(self.aviso)
+        botoes = QHBoxLayout()
+        atualizar = QPushButton('Atualizar')
+        atualizar.clicked.connect(self.carregar)
+        cancelar = QPushButton('Cancelar')
+        cancelar.clicked.connect(self.reject)
+        self.iniciar = QPushButton('Iniciar programa')
+        self.iniciar.setObjectName('primary')
+        self.iniciar.clicked.connect(self.iniciar_audio)
+        botoes.addWidget(atualizar)
+        botoes.addStretch()
+        botoes.addWidget(cancelar)
+        botoes.addWidget(self.iniciar)
+        layout.addLayout(botoes)
+
+        self.entrada.currentIndexChanged.connect(self.carregar_canais)
+        for nome in ['Windows WDM-KS', 'Windows WASAPI', 'Windows DirectSound', 'MME']:
+            for api in motor_audio.sd.query_hostapis():
+                if api['name'] == nome:
+                    self.api.addItem(nome)
+                    break
+
+        self.api.currentIndexChanged.connect(self.trocar_api)
+        self.trocar_api()
+
+    def trocar_api(self, indice=None):
+        if self.api.currentText() == 'Windows WASAPI':
+            self.taxa.setCurrentIndex(1)
+        else:
+            self.taxa.setCurrentIndex(0)
+        self.carregar()
+
+    def carregar(self):
+        self.entrada.clear()
+        self.saida.clear()
+        self.iniciar.setEnabled(False)
+        try:
+            api = self.api.currentText()
+            entradas = motor_audio.selecionar_dispositivo('entrada', api, apenas_listar=True)
+            saidas = motor_audio.selecionar_dispositivo('saida', api, apenas_listar=True)
+            for id_real, nome, canais in entradas:
+                self.entrada.addItem(f'{nome} (ID {id_real})', (id_real, canais))
+            for id_real, nome, canais in saidas:
+                self.saida.addItem(f'{nome} (ID {id_real})', id_real)
+            # No WASAPI, começa pelos dispositivos padrão do Windows.
+            if api == 'Windows WASAPI':
+                for dados_api in motor_audio.sd.query_hostapis():
+                    if dados_api['name'] == api:
+                        for i in range(self.entrada.count()):
+                            if self.entrada.itemData(i)[0] == dados_api['default_input_device']:
+                                self.entrada.setCurrentIndex(i)
+                                break
+                        indice_saida = self.saida.findData(dados_api['default_output_device'])
+                        if indice_saida >= 0:
+                            self.saida.setCurrentIndex(indice_saida)
+                        break
+            self.aviso.setText('Use fones de ouvido para evitar microfonia.')
+            self.carregar_canais()
+            self.iniciar.setEnabled(self.entrada.count() > 0 and self.saida.count() > 0)
+        except Exception as erro:
+            self.aviso.setText(f'{erro}\nConecte os dispositivos e clique em Atualizar.')
+
+    def carregar_canais(self, indice=None):
+        self.canal.clear()
+        dados = self.entrada.currentData()
+        if dados is not None:
+            quantidade = min(motor_audio.canais, dados[1])
+            for i in range(quantidade):
+                self.canal.addItem(f'Canal {i + 1}', i)
+            # O motor original usava o canal 2.
+            if self.api.currentText() == 'Windows WASAPI':
+                self.canal.setCurrentIndex(0)
+            else:
+                self.canal.setCurrentIndex(quantidade - 1)
+
+    def iniciar_audio(self):
+        entrada = self.entrada.currentData()[0]
+        saida = self.saida.currentData()
+        canal = self.canal.currentData()
+        taxa = self.taxa.currentData()
+        api = self.api.currentText()
+        stream = None
+        try:
+            stream = abrir_stream(entrada, saida, canal, taxa, api)
+            stream.start()
+        except Exception as erro:
+            if stream is not None:
+                stream.close()
+            QMessageBox.warning(self, 'Erro de áudio',
+                                f'Não foi possível iniciar o áudio.\n{erro}\n\n'
+                                'Tente outra taxa de amostragem ou API de áudio.')
+            return
+
+        self.stream = stream
+        self.config = (entrada, saida, canal, taxa, api)
+        self.accept()
