@@ -14,7 +14,7 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 from processamento.afinador import estimar_frequencia_autocorrelacao, desenhar_afinador
 
 
-def selecionar_dispositivo(tipo, api_alvo="Windows WDM-KS"):
+def selecionar_dispositivo(tipo, api_alvo="Windows WDM-KS", apenas_listar=False):
     """Lista e permite escolher um dispositivo de 'entrada' ou 'saida' filtrado por API."""
     chave_canal = 'max_input_channels' if tipo == 'entrada' else 'max_output_channels'
     opcoes = []
@@ -26,6 +26,10 @@ def selecionar_dispositivo(tipo, api_alvo="Windows WDM-KS"):
 
     if not opcoes:
         raise RuntimeError(f"Nenhum dispositivo de {tipo} encontrado para {api_alvo}.")
+
+    # A interface precisa da lista, sem abrir o menu do terminal.
+    if apenas_listar:
+        return opcoes
 
     print(f"\n--- Selecione a {tipo.upper()} ({api_alvo}) ---")
     print(f"{'Opção':<6} | {'ID':<4} | {'Canais':<6} | {'Dispositivo'}")
@@ -49,6 +53,7 @@ derruba a latência total para abaixo de 15 ms.
 taxa_amostragem = 44100
 tamanho_buffer = 512        # amostras testar 256
 canais = 2                 # 
+canal_entrada = 1          # canal 2 por padrão
 
 buffer_afinador = np.zeros(4096)
 
@@ -70,9 +75,8 @@ def callback(indata, outdata, frames, time, status):
     
     if status:
         print(status)
-    sinal = indata[:, 1]
-    outdata[:, 0] = indata[:, 1]
-    outdata[:, 1] = indata[:, 1]
+    sinal = indata[:, canal_entrada]
+    outdata[:] = sinal[:, None]
     
     #atualiza o buffer acumulador
     buffer_afinador = np.roll(buffer_afinador, -frames)
