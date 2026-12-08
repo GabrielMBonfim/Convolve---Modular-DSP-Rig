@@ -51,7 +51,7 @@ tamanho_buffer = 512        # amostras testar 256
 canais = 2                 # 
 
 buffer_afinador = np.zeros(4096)
-contador = 0
+
 
 ''' - deixar o ponteiro suave 
 Afinadores comerciais resolvem isso combinando dois filtros em cascata:
@@ -64,10 +64,9 @@ nova posição em vez de pular seco, usando a fórmula:
 historico_freq = []
 freq_suave = None
 
-mostrar_afinador = False
 
 def callback(indata, outdata, frames, time, status):
-    global buffer_afinador, contador, historico_freq, freq_suave      # serve para alterar as variaveis globais
+    global buffer_afinador      # serve para alterar as variaveis globais
     
     if status:
         print(status)
@@ -78,6 +77,13 @@ def callback(indata, outdata, frames, time, status):
     #atualiza o buffer acumulador
     buffer_afinador = np.roll(buffer_afinador, -frames)
     buffer_afinador[-frames:] = sinal
+    
+    ''' #### Detalhe para fazer depois ####
+    Detalhe de performance (só para você saber): O np.roll dentro do callback cria um array novo 
+    na memória a cada bloco de 512 amostras. Para um buffer de 4096 amostras em Python isso é leve 
+    e não vai te dar problema agora, mas se um dia quiser otimizar ainda mais, 
+    dá para copiar in-place (buffer[:-frames] = buffer[frames:]).
+    '''
     
     # obs, att a parte da tela aqui, faz o programa travar em algum momento
     # callback so mexe com o audio
