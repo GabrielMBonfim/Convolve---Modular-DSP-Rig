@@ -6,7 +6,6 @@
 
 from abc import ABC, abstractmethod
 
-
 # classe é um molde abstrato
 class EfeitoBase(ABC): 
     def __init__(self, nome, categoria, taxa_amostragem=44100):
