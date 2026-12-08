@@ -1,12 +1,17 @@
 # Stream em tempo real (sounddevice) e monitor de latência
 
+
+
 import sounddevice as sd
 import numpy as np  # evita engasgos de importação
-
+import time
 import sys
 import os
+import subprocess
+import msvcrt       # para fechar o programa
+
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
-from processamento.afinador import estimar_frequencia_autocorrelacao, frequencia_para_nota
+from processamento.afinador import estimar_frequencia_autocorrelacao, desenhar_afinador
 
 
 def selecionar_dispositivo(tipo, api_alvo="Windows WDM-KS"):
@@ -48,10 +53,21 @@ canais = 2                 #
 buffer_afinador = np.zeros(4096)
 contador = 0
 
-historico_freq = []     # para deixar o afinador macio
+''' - deixar o ponteiro suave 
+Afinadores comerciais resolvem isso combinando dois filtros em cascata:
+. Mediana: limpa erros e harmônicos perdidos.
+. Média Móvel Exponencial (EMA — um filtro passa-baixas bem leve): faz o ponteiro deslizar até a 
+nova posição em vez de pular seco, usando a fórmula:
+[freq_suave = a * freq_nova + (1-a)*freq_suave]
+
+'''
+historico_freq = []
+freq_suave = None
+
+mostrar_afinador = False
 
 def callback(indata, outdata, frames, time, status):
-    global buffer_afinador, contador, historico_freq      # serve para alterar as variaveis globais
+    global buffer_afinador, contador, historico_freq, freq_suave      # serve para alterar as variaveis globais
     
     if status:
         print(status)
@@ -63,38 +79,57 @@ def callback(indata, outdata, frames, time, status):
     buffer_afinador = np.roll(buffer_afinador, -frames)
     buffer_afinador[-frames:] = sinal
     
-    # roda o afinador a cada 15 blocos (~10 vezes por segundo)
-    contador += 1
-    if contador >= 10:
-        contador = 0
-        freq = estimar_frequencia_autocorrelacao(buffer_afinador, taxa_amostragem)
-
-        if freq is not None:
-            historico_freq.append(freq)
-            
-            if len(historico_freq) > 3:     # mantem a lista em 3 freq
-                historico_freq.pop(0)
-                
-            freq_estavel = np.median(historico_freq)    # calcula a mediana, evita erros de intrusos5
-            
-            
-            resultado = frequencia_para_nota(freq_estavel)
-            print(f"\r{resultado}  ({freq:.1f} Hz)      ", end="", flush=True)
-        else:
-            historico_freq.clear()      # limpa lista 
-            print(f"\r--- (silêncio)                      ", end="", flush=True)
+    # obs, att a parte da tela aqui, faz o programa travar em algum momento
+    # callback so mexe com o audio
+    
     
     
     
 if __name__ == "__main__": # garante que o menu só rode quando executar o motor_audio.py diretamente
-    
+    subprocess.run("", shell=True)  # habilita ANSI no Windows
     id_entrada = selecionar_dispositivo('entrada')
     id_saida = selecionar_dispositivo('saida')
     
     with sd.Stream(device=(id_entrada, id_saida), samplerate=taxa_amostragem, 
                 blocksize=tamanho_buffer, channels=canais, callback=callback, latency=0.01) as stream:
-        print("Áudio rodando! Aperte Enter para sair...")
+        print("Áudio rodando! Aperte Enter (ou 'q') para sair...")
         print(f"Latência 0: {stream.latency[0]*1000:.2f}ms  e latencia 1: {stream.latency[1]*1000:.2f}ms") # mede a latencia de entrada e de saida
-        input() # segura o programa aberto
-    
+        print("\n\n\n", flush=True)     # garante que as linhas já foram desenhadas
+        
 
+        while True:
+            # Verifica se alguma tecla foi pressionada sem pausar o programa
+            if msvcrt.kbhit():
+                tecla = msvcrt.getch()
+                if tecla in (b'\r', b'\n', b'q', b'Q'):  # Enter ou Q
+                    print("\nEncerrando afinador...")
+                    break
+            
+            # Faz uma cópia rápida do buffer para analisar fora da thread de áudio
+            amostra = buffer_afinador.copy()
+            freq = estimar_frequencia_autocorrelacao(amostra, taxa_amostragem)
+    
+            if freq is not None:
+                historico_freq.append(freq)
+                if len(historico_freq) > 5:     # mantem a lista em 5 freq
+                    historico_freq.pop(0)
+                    
+                freq_mediana = np.median(historico_freq)    # calcula a mediana, evita erros de intrusos5
+                
+                # Se trocou de corda (salto > 5%), pula direto sem arrastar o ponteiro
+                if freq_suave is None or abs(freq_mediana - freq_suave) / freq_suave > 0.05:
+                    freq_suave = freq_mediana
+                else:
+                    alpha = 0.3  # 0.1 = ponteiro bem pesado/lento | 0.3 = mais arisco
+                    freq_suave = alpha * freq_mediana + (1 - alpha) * freq_suave
+    
+                print(desenhar_afinador(freq_suave), end="", flush=True)
+            else:
+                historico_freq.clear()      # limpa lista 
+                freq_suave = None
+                print("\033[3A\r--- (silêncio)\033[K\n\r- [---------------|---------------] +\033[K\n\r\033[K\n", end="", flush=True)
+            
+            time.sleep(0.05)  # atualiza a tela 20 vezes por segundo
+
+  
+    

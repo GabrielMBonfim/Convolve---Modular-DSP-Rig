@@ -1,5 +1,11 @@
 # Estima frequência fundamental, nota, erro em cents e espectro
 
+'''
+- nível de afinador comercial 
+(autocorrelação não-viesada via FFT, interpolação parabólica, 
+filtro em cascata mediana + EMA e interface visual colorida no terminal)
+'''
+
 import numpy as np
 
 from scipy.signal import correlate
@@ -20,32 +26,39 @@ def frequencia_para_nota(freq):
     
     
 def desenhar_afinador(freq):
-    """Retorna 3 linhas: leitura atual, barra visual [- | +] e nota centralizada."""
+    """Retorna 3 linhas: leitura atual, barra visual [- | +] colorida e nota centralizada."""
     midi = 69 + 12 * np.log2(freq / 440.0)
     midi_alvo = round(midi)
     nome_nota = f"{notas[midi_alvo % 12]}{(midi_alvo // 12) - 1}"
     cents = (midi - midi_alvo) * 100
 
+    VERDE = '\033[92m'
+    AMARELO = '\033[93m'
+    VERMELHO = '\033[91m'
+    RESET = '\033[0m'
+
     # Barra com 31 posições: 15 à esquerda (-), centro (|), 15 à direita (+)
     barra = ['-'] * 31
     barra[15] = '|'
 
-    # Converte cents (-50 a +50) para posição na barra (0 a 30)
     cents_clamped = max(-50.0, min(50.0, cents))
     pos = int(round((cents_clamped + 50) / 100 * 30))
 
-    # Destaca em verde se estiver afinado (dentro de +-3 cents)
     if abs(cents) <= 3.0:
-        barra[pos] = '\033[92m●\033[0m'
-    else:
         barra[pos] = '●'
+        barra_str = f"{VERDE}{''.join(barra)}{RESET}"      # barra inteira verde
+    elif cents < 0:
+        barra[pos] = f"{AMARELO}●{RESET}"                  # só a bolinha amarela
+        barra_str = ''.join(barra)
+    else:
+        barra[pos] = f"{VERMELHO}●{RESET}"                 # só a bolinha vermelha
+        barra_str = ''.join(barra)
 
     linha1 = f"nota: {nome_nota}, {cents:.2f}  ({freq:.1f} Hz)"
-    linha2 = f"- [{''.join(barra)}] +"
+    linha2 = f"- [{barra_str}] +"
     linha3 = f"{nome_nota} ({cents:+.1f} cents)".center(37)
 
-    # \033[3A sobe 3 linhas; \033[K limpa o resto da linha antiga
-    return f"\033[3A\r{linha1}\033[K\n\r{linha2}\033[K\n\r{linha3}\033[K\n"    
+    return f"\033[3A\r{linha1}\033[K\n\r{linha2}\033[K\n\r{linha3}\033[K\n" 
     
     
 def estimar_frequencia(sinal, taxa_amostragem=44100):    # nao usou a FFT, ver comentario
@@ -122,13 +135,8 @@ def estimar_frequencia_autocorrelacao(sinal, taxa_amostragem=44100):
     frequencia = taxa_amostragem / lag_exato   # converte o atraso em frequencia
     return frequencia
     
-    
-    
-
-
 
 if __name__ == "__main__": # garante que o menu só rode quando executar diretamente
-    
 
     print(frequencia_para_nota(440))
     print(frequencia_para_nota(442))
@@ -147,7 +155,8 @@ if __name__ == "__main__": # garante que o menu só rode quando executar diretam
     print(f"nota detectada: {frequencia_para_nota(freq_corr)}")
 
     '''
-    FFT errou a nota inteira (F2), enquanto a autocorrelação cravou E2 com apenas +3.72 cents de desvio 
+    FFT errou a nota inteira (F2), enquanto a autocorrelação com a interpolação + autocorrelação não-viesada 
+    cravou E2 com apenas -1.64 cents de desvio 
     — isso é imperceptível ao ouvido humano (o pequeno desvio acontece só porque o atraso 
     melhor_lag é um número inteiro de amostras: 534 dá 82,58 Hz e 535 dá 82,43 Hz)
     '''
