@@ -33,6 +33,8 @@ class GraficoSinal(QWidget):
             return
         entrada = entrada[-n:]
         saida = saida[-n:]
+        pico = max(1.0, float(np.max(np.abs(entrada))), float(np.max(np.abs(saida))))
+        self.tempo.setYRange(-pico, pico, padding=0.02)
         t = np.arange(n) * 1000 / fs
         self.t_in.setData(t, entrada)
         self.t_out.setData(t, saida)

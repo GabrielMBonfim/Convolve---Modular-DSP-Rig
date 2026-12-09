@@ -1,14 +1,15 @@
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QFormLayout,
                                QLabel, QComboBox, QPushButton, QMessageBox)
 from audio import motor_audio
-from interface.ponte_audio import abrir_stream
+from interface.ponte_audio import abrir_stream, TAMANHO_BUFFER, CANAIS
 
 
 class ConfigurarAudio(QDialog):
-    def __init__(self):
+    def __init__(self, anterior=None, config=None):
         super().__init__()
         self.setWindowTitle('Convolve - Configuração de áudio')
         self.setMinimumWidth(530)
+        self.anterior = anterior
         self.stream = None
         self.config = None
 
@@ -31,7 +32,7 @@ class ConfigurarAudio(QDialog):
         form.addRow('Canal da guitarra', self.canal)
         form.addRow('Saída', self.saida)
         form.addRow('Taxa de amostragem', self.taxa)
-        form.addRow('Buffer', QLabel(f'{motor_audio.tamanho_buffer} amostras'))
+        form.addRow('Buffer', QLabel(f'{TAMANHO_BUFFER} amostras'))
         layout.addLayout(form)
 
         self.aviso = QLabel('Use fones de ouvido ou uma interface de áudio para evitar microfonia.')
@@ -60,6 +61,28 @@ class ConfigurarAudio(QDialog):
 
         self.api.currentIndexChanged.connect(self.trocar_api)
         self.trocar_api()
+        if config is not None:
+            self.restaurar_config(config)
+
+    def restaurar_config(self, config):
+        entrada, saida, canal, taxa, api = config
+        indice = self.api.findText(api)
+        if indice < 0:
+            return
+        self.api.setCurrentIndex(indice)
+        for i in range(self.entrada.count()):
+            if self.entrada.itemData(i)[0] == entrada:
+                self.entrada.setCurrentIndex(i)
+                break
+        indice_saida = self.saida.findData(saida)
+        if indice_saida >= 0:
+            self.saida.setCurrentIndex(indice_saida)
+        indice_canal = self.canal.findData(canal)
+        if indice_canal >= 0:
+            self.canal.setCurrentIndex(indice_canal)
+        indice_taxa = self.taxa.findData(taxa)
+        if indice_taxa >= 0:
+            self.taxa.setCurrentIndex(indice_taxa)
 
     def trocar_api(self, indice=None):
         if self.api.currentText() == 'Windows WASAPI':
@@ -102,7 +125,7 @@ class ConfigurarAudio(QDialog):
         self.canal.clear()
         dados = self.entrada.currentData()
         if dados is not None:
-            quantidade = min(motor_audio.canais, dados[1])
+            quantidade = min(CANAIS, dados[1])
             for i in range(quantidade):
                 self.canal.addItem(f'Canal {i + 1}', i)
             # O motor original usava o canal 2.
@@ -119,7 +142,7 @@ class ConfigurarAudio(QDialog):
         api = self.api.currentText()
         stream = None
         try:
-            stream = abrir_stream(entrada, saida, canal, taxa, api)
+            stream = abrir_stream(entrada, saida, canal, taxa, api, self.anterior)
             stream.start()
         except Exception as erro:
             if stream is not None:
