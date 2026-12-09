@@ -1,5 +1,14 @@
 # Efeitos Neurais: Carregador de Modelos NAM (Neural Amp Modeler - WaveNet / LSTM)
 
+# NOTA FUTURA — Modelos NAM (Neural Amp Modeler):
+# Ainda não entrou na descoberta automática porque o `import nam` (ou a integração
+# direta do modelo neural para amp/captura) ainda não deu certo / ficou pendente de
+# ajuste e testes no ambiente.
+# Ideia para testar depois: em vez de depender só de `import nam`, avaliar usar a
+# biblioteca `pedalboard` (da Spotify) para rodar os modelos/processamento de forma
+# mais estável e direta no fluxo de áudio, e então plugar a classe em EfeitoBase.
+
+
 '''
     O Neural Amp Modeler (NAM) utiliza redes neurais não-lineares (WaveNet com
     convoluções causais dilatadas ou LSTM recorrente) para modelar o comportamento
@@ -15,7 +24,7 @@
        - Evita queda brusca de desempenho da CPU quando ativações decaem perto de zero.
        - Operando em 48 kHz (taxa nativa do Tone 3000), evita reamostragem em tempo real.
 '''
-
+'''
 import json
 import os
 import sys
@@ -297,3 +306,5 @@ if __name__ == "__main__":
         sys.exit(1)
 
     testar_efeito([overdrive, fuzz] + modelos_nam, taxa_amostragem=taxa, tamanho_buffer=1024)
+    
+    '''

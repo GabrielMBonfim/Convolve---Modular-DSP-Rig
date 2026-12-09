@@ -1,6 +1,14 @@
 
 # Gerenciador dinâmico da cadeia de sinal, catálogo automático e telas de edição no terminal
 
+# NOTA FUTURA — Modelos NAM (Neural Amp Modeler):
+# Ainda não entrou na descoberta automática porque o `import nam` (ou a integração
+# direta do modelo neural para amp/captura) ainda não deu certo / ficou pendente de
+# ajuste e testes no ambiente.
+# Ideia para testar depois: em vez de depender só de `import nam`, avaliar usar a
+# biblioteca `pedalboard` (da Spotify) para rodar os modelos/processamento de forma
+# mais estável e direta no fluxo de áudio, e então plugar a classe em EfeitoBase.
+
 '''
 MAPA DO ARQUIVO (como a cadeia de sinal está organizada):
 
