@@ -32,17 +32,17 @@ sounddevice==0.5.6
     equalizadores e filtros de ruído.
 
 
-4. pedalboard (Spotify) — A Ponte C++ para VST3 e Modelos .nam
-    Escrever redes neurais de amplificadores (.nam) ou reverbs algorítmicos pesados em Python puro ultrapassaria 
-    o limite de 5,8 ms por bloco. A biblioteca pedalboard do Spotify roda em C++ puro, 
-    libera o GIL do Python e permite hospedar plugins .vst3 (como o Neural Amp Modeler) 
-    dentro do seu carregador_nam.py, além de oferecer uma convolução de IR ultrarrápida 
-    se precisar comparar desempenho.   
+4. neural-amp-modeler (pacote nam): tirar ele e o PyTorch, ver se o pedalboard funciona melhor dps
+    É a biblioteca específica do ecossistema do Tone 3000. 
+    Ela serve apenas para ler os arquivos .nam e executar a rede neural (WaveNet ou LSTM) em 
+    PyTorch que imita o comportamento não-linear de amplificadores valvulados e pedais reais.
 
-    - Como ela conversa com o resto do código
-        Ela recebe um array numpy (float32), processa em C++ e devolve um array numpy (float32). 
-        Por isso, um efeito baseado em pedalboard se encaixa perfeitamente dentro da mesma classe EfeitoBase 
-        que seus efeitos feitos à mão no NumPy.   
+        O NAM (Neural Amp Modeler) dá um salto enorme em relação ao IR: 
+        enquanto o arquivo .wav do gabinete faz uma convolução linear (molda apenas as frequências 
+        da caixa e do microfone), o arquivo .nam carrega os pesos de uma Rede Neural Não-Linear 
+        (geralmente uma WaveNet com convoluções causais dilatadas ou uma LSTM recorrente). 
+        Ela imita o comportamento dinâmico completo de circuitos reais: válvulas saturando, 
+        compressão de transformador e a resposta do timbre à força da sua palhetada.
 
 
 5. PySide6 (Qt) — A Interface Gráfica e o Controle de Eventos

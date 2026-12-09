@@ -14,6 +14,15 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 from audio.motor_audio import selecionar_dispositivo
 from processamento.efeitos.efeito_base import EfeitoBase
 
+# Importa o afinador já pronto (tenta nas pastas comuns do projeto)
+try:
+    from processamento.afinador import Afinador
+except ImportError:
+    try:
+        from analise.afinador import Afinador
+    except ImportError:
+        from afinador import Afinador
+
 # Códigos de cores ANSI para o terminal
 VERDE    = '\033[92m'
 AMARELO  = '\033[93m'
@@ -126,7 +135,7 @@ def montar_linhas_pedal(efeito, numero_pedal, selecionado, indice_knob, agora):
     return linhas
 
 
-def desenhar_pedalboard(efeitos, idx_pedal, idx_knob, lat_in, lat_out):
+def desenhar_pedalboard(efeitos, idx_pedal, idx_knob):
     """Desenha os pedais ajustados ao tamanho exato do terminal (nunca rola a tela)."""
     term = shutil.get_terminal_size((100, 30))
     largura_term = term.columns
@@ -166,7 +175,7 @@ def desenhar_pedalboard(efeitos, idx_pedal, idx_knob, lat_in, lat_out):
 
     saida = [
         "=" * largura_barra,
-        f" CONVOLVE PEDALBOARD  |  Latência: {lat_in:.1f}ms (in) / {lat_out:.1f}ms (out){info_pag}",
+        f" CONVOLVE PEDALBOARD            {info_pag}",
         "=" * largura_barra,
         "",
     ]
@@ -179,7 +188,7 @@ def desenhar_pedalboard(efeitos, idx_pedal, idx_knob, lat_in, lat_out):
 
     saida.append("-" * largura_barra)
     saida.append(" [1-0] Selecionar/Ligar  |  [W/S] Knob  |  [A/D] Ajustar")
-    saida.append(" [Espaço] Liga/Desliga   |  [T] Tap     |  [R] Reset  |  [Q] Sair")
+    saida.append(f" [Espaço] Liga/Desliga   |  [T] Tap     |  [R] Reset  |  {CIANO}[F] Afinador{RESET}  |  [Q] Sair")
     saida.append("-" * largura_barra)
 
     # Garante que nunca imprima mais linhas que a altura do terminal
@@ -202,11 +211,22 @@ def testar_efeito(efeitos, taxa_amostragem=44100, tamanho_buffer=512):
     id_saida = selecionar_dispositivo('saida')
     canais = 2
 
+    afinador = Afinador(taxa_amostragem=taxa_amostragem)
+    afinador.desativar()  # garante que começa na pedaleira
+
     def callback(indata, outdata, frames, time_info, status):
         if status:
             pass  # evita print no meio da interface do terminal
 
         sinal = indata[:, 1]
+
+        # Quando o afinador está ativo, capta o sinal puro (pré-efeitos)
+        if afinador.ativo:
+            sinal_out = afinador.processar_audio(sinal)
+            outdata[:, 0] = sinal_out
+            outdata[:, 1] = sinal_out
+            return
+
         for pedal in efeitos:
             sinal = pedal.executar(sinal)
 
@@ -231,72 +251,98 @@ def testar_efeito(efeitos, taxa_amostragem=44100, tamanho_buffer=512):
         sys.stdout.flush()
 
         try:
-            desenhar_pedalboard(efeitos, idx_pedal, idx_knob, lat_in, lat_out)
+            desenhar_pedalboard(efeitos, idx_pedal, idx_knob)
 
             while True:
                 precisa_redesenhar = False
 
                 if msvcrt.kbhit():
+                    tecla = msvcrt.getch()
+                    # Ignora teclas especiais de 2 bytes (setas, F1-F12, Delete) para não complicar o if
+                    if tecla in (b'\x00', b'\xe0'):
+                        msvcrt.getch()
+                        continue
+
                     precisa_redesenhar = True
-                    tecla = msvcrt.getch().lower()
-                    pedal_atual = efeitos[idx_pedal]
-                    chaves = list(pedal_atual.parametros.keys())
+                    tecla = tecla.lower()
 
-                    if tecla == b'q':
-                        break
+                    # --- CONTROLES NO MODO AFINADOR ---
+                    if afinador.ativo:
+                        if tecla == b'q':
+                            break
+                        elif tecla in (b'f', b' ', b'\x1b'):
+                            # Sai do afinador e volta para a pedaleira
+                            afinador.desativar()
+                        elif tecla == b'm':
+                            # Alterna entre afinar mudo (palco) ou ouvindo a guitarra limpa
+                            afinador.alternar_mudo()
 
-                    elif tecla in (b'1', b'2', b'3', b'4', b'5', b'6', b'7', b'8', b'9', b'0'):
-                        num = int(tecla.decode())
-                        novo_idx = 9 if num == 0 else num - 1
-                        if novo_idx < len(efeitos):
-                            if novo_idx == idx_pedal:
-                                pedal_atual.ativo = not pedal_atual.ativo
-                                if not pedal_atual.ativo:
-                                    pedal_atual.resetar()
-                            else:
-                                idx_pedal = novo_idx
-                                idx_knob = 0
-                                taps.clear()
+                    # --- CONTROLES NO MODO PEDALEIRA ---
+                    else:
+                        pedal_atual = efeitos[idx_pedal]
+                        chaves = list(pedal_atual.parametros.keys())
 
-                    elif tecla == b' ':
-                        pedal_atual.ativo = not pedal_atual.ativo
-                        if not pedal_atual.ativo:
+                        if tecla == b'q':
+                            break
+
+                        elif tecla == b'f':
+                            # Entra no afinador (limpa buffers dos pedais para não sobrar cauda ao voltar)
+                            for p in efeitos:
+                                p.resetar()
+                            afinador.ativar()
+
+                        elif tecla in (b'1', b'2', b'3', b'4', b'5', b'6', b'7', b'8', b'9', b'0'):
+                            num = int(tecla.decode())
+                            novo_idx = 9 if num == 0 else num - 1
+                            if novo_idx < len(efeitos):
+                                if novo_idx == idx_pedal:
+                                    pedal_atual.ativo = not pedal_atual.ativo
+                                    if not pedal_atual.ativo:
+                                        pedal_atual.resetar()
+                                else:
+                                    idx_pedal = novo_idx
+                                    idx_knob = 0
+                                    taps.clear()
+
+                        elif tecla == b' ':
+                            pedal_atual.ativo = not pedal_atual.ativo
+                            if not pedal_atual.ativo:
+                                pedal_atual.resetar()
+
+                        elif tecla == b'r':
                             pedal_atual.resetar()
 
-                    elif tecla == b'r':
-                        pedal_atual.resetar()
+                        elif tecla == b't':
+                            agora = time.time()
+                            if taps and (agora - taps[-1]) > 2.0:
+                                taps.clear()
+                            taps.append(agora)
+                            if len(taps) > 4:
+                                taps.pop(0)
 
-                    elif tecla == b't':
-                        agora = time.time()
-                        if taps and (agora - taps[-1]) > 2.0:
-                            taps.clear()
-                        taps.append(agora)
-                        if len(taps) > 4:
-                            taps.pop(0)
+                            if len(taps) >= 2:
+                                intervalos = [taps[i] - taps[i - 1] for i in range(1, len(taps))]
+                                media_seg = sum(intervalos) / len(intervalos)
+                                if "tempo" in pedal_atual.parametros:
+                                    pedal_atual.definir_parametro("tempo", round(media_seg * 1000.0, 1))
+                                elif "velocidade" in pedal_atual.parametros:
+                                    pedal_atual.definir_parametro("velocidade", round(1.0 / media_seg, 2))
 
-                        if len(taps) >= 2:
-                            intervalos = [taps[i] - taps[i - 1] for i in range(1, len(taps))]
-                            media_seg = sum(intervalos) / len(intervalos)
-                            if "tempo" in pedal_atual.parametros:
-                                pedal_atual.definir_parametro("tempo", round(media_seg * 1000.0, 1))
-                            elif "velocidade" in pedal_atual.parametros:
-                                pedal_atual.definir_parametro("velocidade", round(1.0 / media_seg, 2))
-
-                    elif len(chaves) > 0:
-                        if tecla == b'w':
-                            idx_knob = (idx_knob - 1) % len(chaves)
-                        elif tecla == b's':
-                            idx_knob = (idx_knob + 1) % len(chaves)
-                        elif tecla in (b'd', b'+'):
-                            chave = chaves[idx_knob]
-                            info = pedal_atual.parametros[chave]
-                            novo_valor = round(info["valor"] + info["passo"], 4)
-                            pedal_atual.definir_parametro(chave, novo_valor)
-                        elif tecla in (b'a', b'-'):
-                            chave = chaves[idx_knob]
-                            info = pedal_atual.parametros[chave]
-                            novo_valor = round(info["valor"] - info["passo"], 4)
-                            pedal_atual.definir_parametro(chave, novo_valor)
+                        elif len(chaves) > 0:
+                            if tecla == b'w':
+                                idx_knob = (idx_knob - 1) % len(chaves)
+                            elif tecla == b's':
+                                idx_knob = (idx_knob + 1) % len(chaves)
+                            elif tecla in (b'd', b'+'):
+                                chave = chaves[idx_knob]
+                                info = pedal_atual.parametros[chave]
+                                novo_valor = round(info["valor"] + info["passo"], 4)
+                                pedal_atual.definir_parametro(chave, novo_valor)
+                            elif tecla in (b'a', b'-'):
+                                chave = chaves[idx_knob]
+                                info = pedal_atual.parametros[chave]
+                                novo_valor = round(info["valor"] - info["passo"], 4)
+                                pedal_atual.definir_parametro(chave, novo_valor)
 
                 # Redesenha se a janela foi redimensionada
                 tamanho_atual = shutil.get_terminal_size((100, 30))
@@ -304,11 +350,15 @@ def testar_efeito(efeitos, taxa_amostragem=44100, tamanho_buffer=512):
                     ultimo_tamanho = tamanho_atual
                     precisa_redesenhar = True
 
-                # Redesenha continuamente apenas se houver algum pedal com LED de tempo ativo
-                tem_led_ativo = any(p.ativo and obter_periodo_pedal(p) is not None for p in efeitos)
+                # Atualização da tela conforme o modo ativo (Afinador ou Pedaleira)
+                if afinador.ativo:
+                    afinador.atualizar_tela(lat_in=lat_in, lat_out=lat_out)
+                else:
+                    # Redesenha continuamente apenas se houver algum pedal com LED de tempo ativo
+                    tem_led_ativo = any(p.ativo and obter_periodo_pedal(p) is not None for p in efeitos)
 
-                if precisa_redesenhar or tem_led_ativo:
-                    desenhar_pedalboard(efeitos, idx_pedal, idx_knob, lat_in, lat_out)
+                    if precisa_redesenhar or tem_led_ativo:
+                        desenhar_pedalboard(efeitos, idx_pedal, idx_knob)
 
                 time.sleep(0.05)
 
@@ -317,3 +367,37 @@ def testar_efeito(efeitos, taxa_amostragem=44100, tamanho_buffer=512):
             sys.stdout.write('\033[?25h\033[?1049l')
             sys.stdout.flush()
             print("Bancada de testes encerrada.")
+
+
+if __name__ == "__main__": # garante que o menu só rode quando executar diretamente
+    from processamento.efeitos.saturacao import Overdrive
+    from processamento.efeitos.gabinete import SimuladorGabinete
+    from processamento.efeitos.espaco import Reverb
+
+    # busca o primeiro arquivo .wav de gabinete na pasta de IRs
+    pasta_raiz = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+    pasta_irs = os.path.join(pasta_raiz, "recursos_arq_ext", "respostas_impulso")
+
+    caminho_ir = None
+    if os.path.isdir(pasta_irs):
+        for raiz, _, arquivos in os.walk(pasta_irs):
+            for arq in sorted(arquivos):
+                if arq.lower().endswith(".wav"):
+                    caminho_ir = os.path.join(raiz, arq)
+                    break
+            if caminho_ir:
+                break
+
+    overdrive = Overdrive()
+    reverb = Reverb()
+
+    # monta a cadeia na ordem: Drive -> Gabinete -> Reverb
+    cadeia = [overdrive]
+    if caminho_ir:
+        cab = SimuladorGabinete(caminho_ir)
+        cadeia.append(cab)
+    else:
+        print(f"Aviso: nenhum .wav encontrado em {pasta_irs} (rodando sem gabinete).")
+    cadeia.append(reverb)
+
+    testar_efeito(cadeia)
