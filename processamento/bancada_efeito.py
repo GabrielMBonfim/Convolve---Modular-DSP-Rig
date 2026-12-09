@@ -5,6 +5,7 @@ import numpy as np
 import time
 import sys
 import os
+import shutil
 import subprocess
 import msvcrt
 
@@ -51,15 +52,12 @@ def montar_linhas_pedal(efeito, numero_pedal, selecionado, indice_knob, agora):
     largura = 26
     cor = CORES_CATEGORIA.get(efeito.categoria, BRANCO)
 
-    # Estilo da borda: dupla se selecionado, fina se não selecionado
     if selecionado:
         c_sup_e, c_sup_d, h, v, c_inf_e, c_inf_d = "╔", "╗", "═", "║", "╚", "╝"
     else:
         c_sup_e, c_sup_d, h, v, c_inf_e, c_inf_d = "┌", "┐", "─", "│", "└", "┘"
 
-    # Cor da borda: cor do pedal se ativo, cinza se em bypass
     cor_borda = cor if efeito.ativo else CINZA
-
     linhas = []
 
     # 1. Topo da caixinha com o número do atalho [1], [2]...
@@ -74,7 +72,7 @@ def montar_linhas_pedal(efeito, numero_pedal, selecionado, indice_knob, agora):
     linhas.append(f"{cor_borda}{v}{RESET}{CINZA}{cat_fmt}{RESET}{cor_borda}{v}{RESET}")
     linhas.append(f"{cor_borda}{v}{h * largura}{v}{RESET}")
 
-    # 3. Knobs (mostra ms/Hz para parâmetros de tempo/velocidade e 0-10 para o resto)
+    # 3. Knobs
     if not efeito.parametros:
         vazio = "(sem knobs)".center(largura)
         linhas.append(f"{cor_borda}{v}{RESET}{CINZA}{vazio}{RESET}{cor_borda}{v}{RESET}")
@@ -103,7 +101,7 @@ def montar_linhas_pedal(efeito, numero_pedal, selecionado, indice_knob, agora):
             linhas.append(f"{cor_borda}{v}{RESET}{cor_knob}{texto_nome}{RESET}{cor_borda}{v}{RESET}")
             linhas.append(f"{cor_borda}{v}{RESET}{cor_knob}{texto_barra}{RESET}{cor_borda}{v}{RESET}")
 
-    # 4. LED ON/OFF + LED de Tempo piscante (se o pedal tiver tempo/velocidade)
+    # 4. LED ON/OFF + LED de Tempo piscante
     linhas.append(f"{cor_borda}{v}{' ' * largura}{v}{RESET}")
     if efeito.ativo:
         led_texto = f"{VERMELHO}●{RESET} {VERDE}ON {RESET}"
@@ -112,7 +110,6 @@ def montar_linhas_pedal(efeito, numero_pedal, selecionado, indice_knob, agora):
 
     periodo = obter_periodo_pedal(efeito)
     if periodo is not None:
-        # Pisca aceso nos primeiros 25% de cada batida
         piscando = efeito.ativo and ((agora % periodo) < (periodo * 0.25))
         led_tempo = f"{CIANO}●{RESET}" if piscando else f"{CINZA}○{RESET}"
         conteudo_led = f"{led_texto}  {led_tempo}"
@@ -129,45 +126,68 @@ def montar_linhas_pedal(efeito, numero_pedal, selecionado, indice_knob, agora):
     return linhas
 
 
-def desenhar_pedalboard(efeitos, idx_pedal, idx_knob, lat_in, lat_out, limpar=False):
-    """Desenha todos os pedais lado a lado no terminal sem flicker."""
-    if limpar:
-        os.system('cls')
-    else:
-        # Move o cursor para o topo sem apagar a tela inteira (evita piscar)
-        sys.stdout.write('\033[H')
-
+def desenhar_pedalboard(efeitos, idx_pedal, idx_knob, lat_in, lat_out):
+    """Desenha os pedais ajustados ao tamanho exato do terminal (nunca rola a tela)."""
+    term = shutil.get_terminal_size((100, 30))
+    largura_term = term.columns
+    altura_term = term.lines
     agora = time.time()
-    saida = []
-    saida.append("=" * 84)
-    saida.append(f" CONVOLVE PEDALBOARD  |  Latência: {lat_in:.1f}ms (in) / {lat_out:.1f}ms (out)   ")
-    saida.append("=" * 84)
-    saida.append("")
 
-    caixas = []
-    for i, pedal in enumerate(efeitos):
-        selecionado = (i == idx_pedal)
-        caixas.append(montar_linhas_pedal(pedal, i + 1, selecionado, idx_knob, agora))
+    # Cada caixa tem 28 colunas de largura (26 internas + 2 bordas) + 2 de separador
+    por_linha = max(1, (largura_term - 2) // 30)
 
-    altura_max = max(len(c) for c in caixas)
+    # Monta todas as caixas e iguala a altura
+    caixas = [
+        montar_linhas_pedal(pedal, i + 1, i == idx_pedal, idx_knob, agora)
+        for i, pedal in enumerate(efeitos)
+    ]
+    altura_caixa = max(len(c) for c in caixas)
     for caixa in caixas:
-        while len(caixa) < altura_max:
+        while len(caixa) < altura_caixa:
             caixa.insert(-3, caixa[-3])
 
-    por_linha = 3
-    for inicio in range(0, len(caixas), por_linha):
-        grupo = caixas[inicio:inicio + por_linha]
-        for linha_idx in range(altura_max):
-            separador = f"{CINZA}──{RESET}" if linha_idx == altura_max // 2 else "  "
+    # Agrupa em fileiras
+    fileiras = [caixas[i:i + por_linha] for i in range(0, len(caixas), por_linha)]
+    fileira_selecionada = idx_pedal // por_linha
+
+    # Calcula quantas fileiras cabem sem estourar a altura do terminal
+    # Cabeçalho (4 linhas) + Rodapé (4 linhas) = 8 linhas fixas
+    espaco_pedais = max(altura_caixa + 1, altura_term - 9)
+    fileiras_por_pagina = max(1, espaco_pedais // (altura_caixa + 1))
+
+    total_paginas = (len(fileiras) + fileiras_por_pagina - 1) // fileiras_por_pagina
+    pagina_atual = fileira_selecionada // fileiras_por_pagina
+    ini_fil = pagina_atual * fileiras_por_pagina
+    fim_fil = ini_fil + fileiras_por_pagina
+    fileiras_visiveis = fileiras[ini_fil:fim_fil]
+
+    largura_barra = min(max(60, largura_term - 2), 96)
+    info_pag = f"  |  Pág {pagina_atual + 1}/{total_paginas}" if total_paginas > 1 else ""
+
+    saida = [
+        "=" * largura_barra,
+        f" CONVOLVE PEDALBOARD  |  Latência: {lat_in:.1f}ms (in) / {lat_out:.1f}ms (out){info_pag}",
+        "=" * largura_barra,
+        "",
+    ]
+
+    for grupo in fileiras_visiveis:
+        for linha_idx in range(altura_caixa):
+            separador = f"{CINZA}──{RESET}" if linha_idx == altura_caixa // 2 else "  "
             saida.append(" " + separador.join(c[linha_idx] for c in grupo))
         saida.append("")
 
-    saida.append("-" * 84)
-    saida.append(" [1-0] Selecionar/Ligar  |  [W/S] Selecionar knob  |  [A/D] Diminuir/Aumentar")
-    saida.append(" [Espaço] Liga/Desliga   |  [T] Tap Tempo          |  [R] Reset   |  [Q] Sair")
-    saida.append("-" * 84)
+    saida.append("-" * largura_barra)
+    saida.append(" [1-0] Selecionar/Ligar  |  [W/S] Knob  |  [A/D] Ajustar")
+    saida.append(" [Espaço] Liga/Desliga   |  [T] Tap     |  [R] Reset  |  [Q] Sair")
+    saida.append("-" * largura_barra)
 
-    sys.stdout.write("\n".join(saida) + "\n")
+    # Garante que nunca imprima mais linhas que a altura do terminal
+    saida = saida[:max(1, altura_term - 1)]
+
+    # \033[H volta ao topo; \033[K limpa o resto de cada linha; \033[J limpa sobras abaixo
+    conteudo = "\033[H" + "\n".join(linha + "\033[K" for linha in saida) + "\033[J"
+    sys.stdout.write(conteudo)
     sys.stdout.flush()
 
 
@@ -184,7 +204,7 @@ def testar_efeito(efeitos, taxa_amostragem=44100, tamanho_buffer=512):
 
     def callback(indata, outdata, frames, time_info, status):
         if status:
-            print(status)
+            pass  # evita print no meio da interface do terminal
 
         sinal = indata[:, 1]
         for pedal in efeitos:
@@ -196,7 +216,8 @@ def testar_efeito(efeitos, taxa_amostragem=44100, tamanho_buffer=512):
 
     idx_pedal = 0
     idx_knob = 0
-    taps = []  # guarda os instantes dos últimos cliques em [T] para o Tap Tempo
+    taps = []
+    ultimo_tamanho = shutil.get_terminal_size((100, 30))
 
     with sd.Stream(device=(id_entrada, id_saida), samplerate=taxa_amostragem,
                    blocksize=tamanho_buffer, channels=canais,
@@ -205,72 +226,94 @@ def testar_efeito(efeitos, taxa_amostragem=44100, tamanho_buffer=512):
         lat_in = stream.latency[0] * 1000
         lat_out = stream.latency[1] * 1000
 
-        desenhar_pedalboard(efeitos, idx_pedal, idx_knob, lat_in, lat_out, limpar=True)
+        # Entra na tela alternativa e esconde o cursor (sem rolagem nem sujeira no histórico)
+        sys.stdout.write('\033[?1049h\033[?25l')
+        sys.stdout.flush()
 
-        while True:
-            if msvcrt.kbhit():
-                tecla = msvcrt.getch().lower()
-                pedal_atual = efeitos[idx_pedal]
-                chaves = list(pedal_atual.parametros.keys())
+        try:
+            desenhar_pedalboard(efeitos, idx_pedal, idx_knob, lat_in, lat_out)
 
-                if tecla == b'q':
-                    print("\nEncerrando bancada de testes...")
-                    break
+            while True:
+                precisa_redesenhar = False
 
-                elif tecla in (b'1', b'2', b'3', b'4', b'5', b'6', b'7', b'8', b'9', b'0'):
-                    num = int(tecla.decode())
-                    novo_idx = 9 if num == 0 else num - 1
-                    if novo_idx < len(efeitos):
-                        if novo_idx == idx_pedal:
-                            pedal_atual.ativo = not pedal_atual.ativo
-                            if not pedal_atual.ativo:
-                                pedal_atual.resetar()
-                        else:
-                            idx_pedal = novo_idx
-                            idx_knob = 0
-                            taps.clear()
+                if msvcrt.kbhit():
+                    precisa_redesenhar = True
+                    tecla = msvcrt.getch().lower()
+                    pedal_atual = efeitos[idx_pedal]
+                    chaves = list(pedal_atual.parametros.keys())
 
-                elif tecla == b' ':
-                    pedal_atual.ativo = not pedal_atual.ativo
-                    if not pedal_atual.ativo:
+                    if tecla == b'q':
+                        break
+
+                    elif tecla in (b'1', b'2', b'3', b'4', b'5', b'6', b'7', b'8', b'9', b'0'):
+                        num = int(tecla.decode())
+                        novo_idx = 9 if num == 0 else num - 1
+                        if novo_idx < len(efeitos):
+                            if novo_idx == idx_pedal:
+                                pedal_atual.ativo = not pedal_atual.ativo
+                                if not pedal_atual.ativo:
+                                    pedal_atual.resetar()
+                            else:
+                                idx_pedal = novo_idx
+                                idx_knob = 0
+                                taps.clear()
+
+                    elif tecla == b' ':
+                        pedal_atual.ativo = not pedal_atual.ativo
+                        if not pedal_atual.ativo:
+                            pedal_atual.resetar()
+
+                    elif tecla == b'r':
                         pedal_atual.resetar()
 
-                elif tecla == b'r':
-                    pedal_atual.resetar()
+                    elif tecla == b't':
+                        agora = time.time()
+                        if taps and (agora - taps[-1]) > 2.0:
+                            taps.clear()
+                        taps.append(agora)
+                        if len(taps) > 4:
+                            taps.pop(0)
 
-                elif tecla == b't':  # Tap Tempo
-                    agora = time.time()
-                    # Se demorou mais de 2s desde o último toque, começa uma nova contagem
-                    if taps and (agora - taps[-1]) > 2.0:
-                        taps.clear()
-                    taps.append(agora)
-                    if len(taps) > 4:
-                        taps.pop(0)  # faz média dos últimos 3 intervalos
+                        if len(taps) >= 2:
+                            intervalos = [taps[i] - taps[i - 1] for i in range(1, len(taps))]
+                            media_seg = sum(intervalos) / len(intervalos)
+                            if "tempo" in pedal_atual.parametros:
+                                pedal_atual.definir_parametro("tempo", round(media_seg * 1000.0, 1))
+                            elif "velocidade" in pedal_atual.parametros:
+                                pedal_atual.definir_parametro("velocidade", round(1.0 / media_seg, 2))
 
-                    if len(taps) >= 2:
-                        intervalos = [taps[i] - taps[i - 1] for i in range(1, len(taps))]
-                        media_seg = sum(intervalos) / len(intervalos)
-                        if "tempo" in pedal_atual.parametros:
-                            pedal_atual.definir_parametro("tempo", round(media_seg * 1000.0, 1))
-                        elif "velocidade" in pedal_atual.parametros:
-                            pedal_atual.definir_parametro("velocidade", round(1.0 / media_seg, 2))
+                    elif len(chaves) > 0:
+                        if tecla == b'w':
+                            idx_knob = (idx_knob - 1) % len(chaves)
+                        elif tecla == b's':
+                            idx_knob = (idx_knob + 1) % len(chaves)
+                        elif tecla in (b'd', b'+'):
+                            chave = chaves[idx_knob]
+                            info = pedal_atual.parametros[chave]
+                            novo_valor = round(info["valor"] + info["passo"], 4)
+                            pedal_atual.definir_parametro(chave, novo_valor)
+                        elif tecla in (b'a', b'-'):
+                            chave = chaves[idx_knob]
+                            info = pedal_atual.parametros[chave]
+                            novo_valor = round(info["valor"] - info["passo"], 4)
+                            pedal_atual.definir_parametro(chave, novo_valor)
 
-                elif len(chaves) > 0:
-                    if tecla == b'w':
-                        idx_knob = (idx_knob - 1) % len(chaves)
-                    elif tecla == b's':
-                        idx_knob = (idx_knob + 1) % len(chaves)
-                    elif tecla in (b'd', b'+'):
-                        chave = chaves[idx_knob]
-                        info = pedal_atual.parametros[chave]
-                        novo_valor = round(info["valor"] + info["passo"], 4)
-                        pedal_atual.definir_parametro(chave, novo_valor)
-                    elif tecla in (b'a', b'-'):
-                        chave = chaves[idx_knob]
-                        info = pedal_atual.parametros[chave]
-                        novo_valor = round(info["valor"] - info["passo"], 4)
-                        pedal_atual.definir_parametro(chave, novo_valor)
+                # Redesenha se a janela foi redimensionada
+                tamanho_atual = shutil.get_terminal_size((100, 30))
+                if tamanho_atual != ultimo_tamanho:
+                    ultimo_tamanho = tamanho_atual
+                    precisa_redesenhar = True
 
-            # Atualiza a tela a cada ~50ms para o LED de tempo piscar no ritmo
-            desenhar_pedalboard(efeitos, idx_pedal, idx_knob, lat_in, lat_out, limpar=False)
-            time.sleep(0.05)
+                # Redesenha continuamente apenas se houver algum pedal com LED de tempo ativo
+                tem_led_ativo = any(p.ativo and obter_periodo_pedal(p) is not None for p in efeitos)
+
+                if precisa_redesenhar or tem_led_ativo:
+                    desenhar_pedalboard(efeitos, idx_pedal, idx_knob, lat_in, lat_out)
+
+                time.sleep(0.05)
+
+        finally:
+            # Restaura o cursor e volta para a tela normal do terminal
+            sys.stdout.write('\033[?25h\033[?1049l')
+            sys.stdout.flush()
+            print("Bancada de testes encerrada.")
