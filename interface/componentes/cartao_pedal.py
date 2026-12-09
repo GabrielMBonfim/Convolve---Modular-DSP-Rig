@@ -1,4 +1,5 @@
 import math
+from interface.componentes.grafico_sinal import MiniEspectro
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QFrame, QLabel, QVBoxLayout, QHBoxLayout, QGridLayout,
                                QDial, QPushButton, QWidget)
@@ -61,6 +62,7 @@ class CartaoPedal(QFrame):
     remover = Signal(int)
     substituir = Signal(int)
     inserir = Signal(int)
+    restaurar = Signal(int)
 
     def __init__(self, indice, pedal, total):
         super().__init__()
@@ -93,6 +95,9 @@ class CartaoPedal(QFrame):
             grade.addWidget(controle, i // 3, i % 3)
         self.controles.setEnabled(efeito.ativo)
         layout.addWidget(self.controles)
+        self.mini = MiniEspectro()
+        self.mini.hide()
+        layout.addWidget(self.mini)
         layout.addStretch()
 
         linha = QHBoxLayout()
@@ -117,6 +122,9 @@ class CartaoPedal(QFrame):
         linha2.addWidget(trocar)
         linha2.addWidget(adicionar)
         layout.addLayout(linha2)
+        restaurar = QPushButton('Restaurar parâmetros')
+        restaurar.clicked.connect(self.resetar_parametros)
+        layout.addWidget(restaurar)
 
     def alternar(self, ativo):
         self.ligar.setText('ON' if ativo else 'OFF')
@@ -140,3 +148,6 @@ class CartaoPedal(QFrame):
 
     def adicionar(self):
         self.inserir.emit(self.indice)
+
+    def resetar_parametros(self):
+        self.restaurar.emit(self.indice)

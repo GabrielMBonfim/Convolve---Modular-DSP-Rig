@@ -1,5 +1,7 @@
 import numpy as np
 from threading import Lock
+from time import perf_counter
+from interface.gravacao import Gravacao
 from pathlib import Path
 from audio import motor_audio
 from processamento.afinador import Afinador
@@ -42,18 +44,20 @@ def juntar_blocos(blocos):
 
 class PedalMonitorado:
     # A cadeia chama executar normalmente. Só guardamos as amostras para o gráfico.
-    def __init__(self, item, taxa):
+    def __init__(self, item, taxa, buffer=TAMANHO_BUFFER):
         self.item = item
         self.efeito = criar_efeito(item, taxa)
         self.monitorar = False
+        self.mini = False
+        self.max_blocos = max(1, (4096 + buffer - 1) // buffer)
         self.blocos = ()
 
     def executar(self, sinal):
-        if self.monitorar:
+        if self.monitorar or self.mini:
             entrada = sinal.copy()
         saida = self.efeito.executar(sinal)
-        if self.monitorar:
-            self.blocos = (self.blocos + ((entrada, saida.copy()),))[-8:]
+        if self.monitorar or self.mini:
+            self.blocos = (self.blocos + ((entrada, saida.copy()),))[-self.max_blocos:]
         return saida
 
     def resetar(self):
@@ -62,8 +66,20 @@ class PedalMonitorado:
 
 
 class PonteAudio:
-    def __init__(self, canal, taxa):
+    def __init__(self, canal, taxa, buffer=TAMANHO_BUFFER):
         self.canal = canal
+        self.buffer = buffer
+        self.max_blocos = max(1, (4096 + buffer - 1) // buffer)
+        self.bypass = False
+        self.mini = False
+        self.picos = (0.0, 0.0)
+        self.clipping = (False, False)
+        self.ultimo_clip = (0.0, 0.0)
+        self.tempo_bloco = 0.0
+        self.falhas = 0
+        self.blocos_perdidos = 0
+        self.gravacao = None
+        self.trava_gravacao = Lock()
         self.taxa = taxa
         self.cadeia = CadeiaSinal()
         self.afinador = Afinador(taxa_amostragem=taxa)
@@ -78,34 +94,78 @@ class PonteAudio:
         self.stream = None
 
     def callback(self, indata, outdata, frames, time_info, status):
+        inicio = perf_counter()
         if status:
             self.aviso = str(status)
-        # Não espera a interface se ela estiver alterando a cadeia.
+            self.falhas += 1
+        entrada = indata[:, self.canal].copy()
+        saida = np.zeros_like(entrada)
+        pico_saida = 0.0
+        # Edições da estrutura da cadeia não devem bloquear o callback.
         if not self.trava.acquire(blocking=False):
-            outdata.fill(0)
-            return
-        try:
-            entrada = indata[:, self.canal].copy()
-            if self.modo_afinador:
-                if self.mudo:
-                    saida = np.zeros_like(entrada)
+            self.blocos_perdidos += 1
+        else:
+            try:
+                if self.modo_afinador:
+                    if not self.mudo:
+                        saida = entrada.copy()
                 else:
-                    saida = entrada.copy()
-            else:
-                sinal = entrada * (10 ** (self.ganho_in / 20))
-                saida = self.cadeia.processar(sinal)
-            saida = saida * (10 ** (self.ganho_out / 20))
-            saida = np.clip(saida, -1.0, 1.0).astype(np.float32)
-            if not np.all(np.isfinite(saida)):
-                raise ValueError('O processamento gerou amostras inválidas.')
-            outdata[:] = saida[:, None]
-            self.blocos = (self.blocos + ((entrada, saida),))[-8:]
-        except Exception as erro:
-            outdata.fill(0)
-            self.erro = str(erro)
-            raise motor_audio.sd.CallbackAbort from erro
-        finally:
-            self.trava.release()
+                    sinal = entrada * (10 ** (self.ganho_in / 20))
+                    if self.bypass:
+                        saida = sinal
+                    else:
+                        saida = self.cadeia.processar(sinal)
+                saida = saida * (10 ** (self.ganho_out / 20))
+                pico_saida = float(np.max(np.abs(saida)))
+                if not np.all(np.isfinite(saida)):
+                    raise ValueError('O processamento gerou amostras inválidas.')
+                saida = np.clip(saida, -1.0, 1.0).astype(np.float32)
+            except Exception as erro:
+                outdata.fill(0)
+                self.erro = str(erro)
+                raise motor_audio.sd.CallbackAbort from erro
+            finally:
+                self.trava.release()
+        outdata[:] = saida[:, None]
+        pico_in = float(np.max(np.abs(entrada)))
+        self.picos = (pico_in, pico_saida)
+        self.clipping = (pico_in >= 1.0, pico_saida >= 1.0)
+        agora = perf_counter()
+        clip_in, clip_out = self.ultimo_clip
+        if self.clipping[0]:
+            clip_in = agora
+        if self.clipping[1]:
+            clip_out = agora
+        self.ultimo_clip = (clip_in, clip_out)
+        self.blocos = (self.blocos + ((entrada, saida),))[-self.max_blocos:]
+        with self.trava_gravacao:
+            if self.gravacao is not None:
+                self.gravacao.adicionar(entrada, saida)
+        self.tempo_bloco = (perf_counter() - inicio) * 1000
+
+    def iniciar_gravacao(self):
+        gravacao = Gravacao(self.taxa)
+        with self.trava_gravacao:
+            self.gravacao = gravacao
+
+    def parar_gravacao(self):
+        with self.trava_gravacao:
+            gravacao = self.gravacao
+            self.gravacao = None
+        return gravacao
+
+    def mudar_mini(self, ativo):
+        self.mini = ativo
+        with self.trava:
+            for pedal in self.cadeia:
+                pedal.mini = ativo
+                pedal.blocos = ()
+
+    def mudar_bypass(self, ativo):
+        with self.trava:
+            self.bypass = ativo
+            for pedal in self.cadeia:
+                pedal.blocos = ()
 
     def atualizar_afinacao(self):
         # O afinador é atualizado pelo timer, não pela thread de áudio.
@@ -119,6 +179,7 @@ class PonteAudio:
         with self.trava:
             for i, pedal in enumerate(self.cadeia):
                 pedal.monitorar = i == indice
+                pedal.mini = self.mini
                 pedal.blocos = ()
 
     def mudar_modo(self, afinador):
@@ -134,9 +195,11 @@ class PonteAudio:
         self.ganho_in = anterior.ganho_in
         self.ganho_out = anterior.ganho_out
         self.mudo = anterior.mudo
+        self.bypass = anterior.bypass
+        self.mini = anterior.mini
         self.modo_afinador = anterior.modo_afinador
         for antigo in anterior.cadeia:
-            pedal = PedalMonitorado(antigo.item, self.taxa)
+            pedal = PedalMonitorado(antigo.item, self.taxa, self.buffer)
             pedal.efeito.ativo = antigo.efeito.ativo
             for chave, dados in antigo.efeito.parametros.items():
                 pedal.efeito.definir_parametro(chave, dados['valor'])
@@ -164,7 +227,7 @@ class PonteAudio:
         return self.stream.samplerate
 
 
-def abrir_stream(id_entrada, id_saida, canal, taxa=44100, api='Windows WDM-KS', anterior=None):
+def abrir_stream(id_entrada, id_saida, canal, taxa=44100, api='Windows WDM-KS', buffer=TAMANHO_BUFFER, anterior=None):
     n_entrada = min(CANAIS, motor_audio.sd.query_devices(id_entrada)['max_input_channels'])
     n_saida = min(CANAIS, motor_audio.sd.query_devices(id_saida)['max_output_channels'])
     if not 0 <= canal < n_entrada or n_saida < 1:
@@ -175,9 +238,9 @@ def abrir_stream(id_entrada, id_saida, canal, taxa=44100, api='Windows WDM-KS', 
         n_entrada = canal + 1
         latencia = 'low'
 
-    ponte = PonteAudio(canal, taxa)
+    ponte = PonteAudio(canal, taxa, buffer)
     ponte.stream = motor_audio.sd.Stream(device=(id_entrada, id_saida),
-                                        samplerate=taxa, blocksize=TAMANHO_BUFFER,
+                                        samplerate=taxa, blocksize=buffer,
                                         channels=(n_entrada, n_saida),
                                         callback=ponte.callback, latency=latencia)
     try:

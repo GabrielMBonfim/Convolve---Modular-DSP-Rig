@@ -3,11 +3,46 @@ import pyqtgraph as pg
 from PySide6.QtWidgets import QWidget, QVBoxLayout
 
 
+def espectro_db(sinal, fs):
+    n = len(sinal)
+    janela = np.hanning(n)
+    f = np.fft.rfftfreq(n, 1 / fs)
+    mag = np.abs(np.fft.rfft(sinal * janela)) / janela.sum()
+    # Espectro unilateral, sem dobrar DC nem Nyquist.
+    if n % 2 == 0:
+        mag[1:-1] *= 2
+    else:
+        mag[1:] *= 2
+    return f, 20 * np.log10(np.maximum(mag, 1e-6))
+
+
+class MiniEspectro(pg.PlotWidget):
+    def __init__(self):
+        super().__init__(title='Espectro IN / OUT')
+        self.setBackground('#14191e')
+        self.setFixedHeight(115)
+        self.setLabel('bottom', 'Hz')
+        self.setYRange(-100, 6)
+        self.showGrid(x=True, y=True, alpha=0.15)
+        self.entrada = self.plot(pen='#80a9c4')
+        self.saida = self.plot(pen='#e2b96d')
+
+    def atualizar(self, entrada, saida, fs):
+        if len(entrada) < 4 or len(saida) < 4:
+            self.entrada.setData([], [])
+            self.saida.setData([], [])
+            return
+        self.entrada.setData(*espectro_db(entrada[-4096:], fs))
+        self.saida.setData(*espectro_db(saida[-4096:], fs))
+        self.setXRange(0, fs / 2, padding=0)
+
+
 class GraficoSinal(QWidget):
     def __init__(self):
         super().__init__()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        self.espectro_completo = False
         self.tempo = pg.PlotWidget(title='Sinal no tempo')
         self.espectro = pg.PlotWidget(title='Espectro de magnitude')
         for grafico in (self.tempo, self.espectro):
@@ -30,6 +65,7 @@ class GraficoSinal(QWidget):
     def atualizar(self, entrada, saida, fs):
         n = min(len(entrada), len(saida), 4096)
         if n < 4:
+            self.limpar()
             return
         entrada = entrada[-n:]
         saida = saida[-n:]
@@ -38,19 +74,10 @@ class GraficoSinal(QWidget):
         t = np.arange(n) * 1000 / fs
         self.t_in.setData(t, entrada)
         self.t_out.setData(t, saida)
-        # Janela de Hann para diminuir o vazamento espectral.
-        janela = np.hanning(n)
-        f = np.fft.rfftfreq(n, 1 / fs)
         for sinal, curva in [(entrada, self.f_in), (saida, self.f_out)]:
-            mag = np.abs(np.fft.rfft(sinal * janela)) / janela.sum()
-            # Compensa o espectro unilateral, sem dobrar DC e Nyquist.
-            if n % 2 == 0:
-                mag[1:-1] *= 2
-            else:
-                mag[1:] *= 2
-            mag_db = 20 * np.log10(np.maximum(mag, 1e-6))
-            curva.setData(f, mag_db)
-        self.espectro.setXRange(0, min(5000, fs / 2), padding=0)
+            curva.setData(*espectro_db(sinal, fs))
+        limite = fs / 2 if self.espectro_completo else min(5000, fs / 2)
+        self.espectro.setXRange(0, limite, padding=0)
 
     def limpar(self):
         for curva in (self.t_in, self.t_out, self.f_in, self.f_out):

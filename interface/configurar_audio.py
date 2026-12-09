@@ -24,6 +24,10 @@ class ConfigurarAudio(QDialog):
         self.taxa = QComboBox()
         self.taxa.addItem('44100 Hz', 44100)
         self.taxa.addItem('48000 Hz', 48000)
+        self.buffer = QComboBox()
+        for tamanho in [128, 256, 512, 1024]:
+            self.buffer.addItem(f'{tamanho} amostras', tamanho)
+        self.buffer.setCurrentIndex(self.buffer.findData(TAMANHO_BUFFER))
         self.entrada = QComboBox()
         self.saida = QComboBox()
         self.canal = QComboBox()
@@ -32,7 +36,7 @@ class ConfigurarAudio(QDialog):
         form.addRow('Canal da guitarra', self.canal)
         form.addRow('Saída', self.saida)
         form.addRow('Taxa de amostragem', self.taxa)
-        form.addRow('Buffer', QLabel(f'{TAMANHO_BUFFER} amostras'))
+        form.addRow('Buffer', self.buffer)
         layout.addLayout(form)
 
         self.aviso = QLabel('Use fones de ouvido ou uma interface de áudio para evitar microfonia.')
@@ -65,7 +69,8 @@ class ConfigurarAudio(QDialog):
             self.restaurar_config(config)
 
     def restaurar_config(self, config):
-        entrada, saida, canal, taxa, api = config
+        entrada, saida, canal, taxa, api, buffer = config
+        self.buffer.setCurrentIndex(self.buffer.findData(buffer))
         indice = self.api.findText(api)
         if indice < 0:
             return
@@ -135,23 +140,27 @@ class ConfigurarAudio(QDialog):
                 self.canal.setCurrentIndex(quantidade - 1)
 
     def iniciar_audio(self):
+        if self.entrada.currentData() is None or self.saida.currentData() is None or self.canal.currentData() is None:
+            QMessageBox.warning(self, 'Erro de áudio', 'Selecione a entrada, a saída e o canal.')
+            return
         entrada = self.entrada.currentData()[0]
         saida = self.saida.currentData()
         canal = self.canal.currentData()
         taxa = self.taxa.currentData()
         api = self.api.currentText()
+        buffer = self.buffer.currentData()
         stream = None
         try:
-            stream = abrir_stream(entrada, saida, canal, taxa, api, self.anterior)
+            stream = abrir_stream(entrada, saida, canal, taxa, api, buffer, self.anterior)
             stream.start()
         except Exception as erro:
             if stream is not None:
                 stream.close()
             QMessageBox.warning(self, 'Erro de áudio',
                                 f'Não foi possível iniciar o áudio.\n{erro}\n\n'
-                                'Tente outra taxa de amostragem ou API de áudio.')
+                                'Confira os canais e dispositivos. Tente outra taxa, API ou um buffer maior.')
             return
 
         self.stream = stream
-        self.config = (entrada, saida, canal, taxa, api)
+        self.config = (entrada, saida, canal, taxa, api, buffer)
         self.accept()
