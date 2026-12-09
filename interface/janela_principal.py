@@ -1,16 +1,30 @@
 from pathlib import Path
 from time import perf_counter
-from PySide6.QtCore import QTimer, Qt
+from PySide6.QtCore import QTimer, Qt, QSize
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap, QCursor
 from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
                                QLabel, QPushButton, QTabWidget, QMessageBox,
-                               QScrollArea, QComboBox, QSlider, QCheckBox, QFileDialog)
+                               QScrollArea, QComboBox, QSlider, QCheckBox,
+                               QFileDialog, QMenu)
 from interface.ponte_audio import abrir_stream, catalogo_efeitos, PedalMonitorado, juntar_blocos
 from interface.componentes.painel_afinador import PainelAfinador
 from interface.componentes.grafico_sinal import GraficoSinal
-from interface.componentes.cartao_pedal import CartaoPedal
+from interface.componentes.cartao_pedal import CartaoPedal, obter_cores_categoria
 from interface.configurar_audio import ConfigurarAudio
 from interface.componentes.medidor_audio import MedidorAudio
 from interface.presets import salvar_preset, carregar_preset
+
+
+def criar_icone_categoria(cor_hex):
+    pixmap = QPixmap(12, 12)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    pintor = QPainter(pixmap)
+    pintor.setRenderHint(QPainter.RenderHint.Antialiasing)
+    pintor.setBrush(QColor(cor_hex))
+    pintor.setPen(Qt.PenStyle.NoPen)
+    pintor.drawRoundedRect(1, 1, 10, 10, 3, 3)
+    pintor.end()
+    return QIcon(pixmap)
 
 
 class JanelaPrincipal(QMainWindow):
@@ -24,13 +38,15 @@ class JanelaPrincipal(QMainWindow):
         self.cartoes = []
         self.gravacao_pendente = None
         self.setWindowTitle('Convolve - Modular DSP Rig')
-        self.resize(1150, 850)
-        self.setMinimumSize(740, 720)
+        self.resize(1150, 820)
+        self.setMinimumSize(680, 600)
 
         central = QWidget()
         self.setCentralWidget(central)
         layout = QVBoxLayout(central)
-        layout.setContentsMargins(22, 18, 22, 15)
+        layout.setContentsMargins(14, 10, 14, 10)
+        layout.setSpacing(6)
+
         topo = QHBoxLayout()
         marca = QLabel('CONVOLVE<span style="color:#e2b96d;">.</span>')
         marca.setObjectName('brand')
@@ -57,12 +73,17 @@ class JanelaPrincipal(QMainWindow):
         caixa = QVBoxLayout(pagina_afinador)
         self.afinador = PainelAfinador()
         caixa.addWidget(self.afinador, 1)
-        self.mudo = QCheckBox('Silenciar a saída enquanto afino')
+        self.mudo = QPushButton()
+        self.mudo.setObjectName('muteButton')
+        self.mudo.setCheckable(True)
+        self.mudo.setCursor(Qt.CursorShape.PointingHandCursor)
         self.mudo.setChecked(self.ponte.mudo)
+        self.atualizar_texto_mudo(self.ponte.mudo)
         self.mudo.toggled.connect(self.alterar_mudo)
         caixa.addWidget(self.mudo, 0, Qt.AlignmentFlag.AlignHCenter)
         self.abas.addTab(pagina_afinador, 'Afinador')
         self.abas.currentChanged.connect(self.trocar_aba)
+
         self.latencia = QLabel()
         self.latencia.setObjectName('muted')
         layout.addWidget(self.latencia)
@@ -72,7 +93,6 @@ class JanelaPrincipal(QMainWindow):
         self.atualizar_pedais()
         self.atualizar_estado()
 
-        # O afinador e os gráficos ficam fora do callback de áudio.
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.atualizar_tela)
         self.timer.start(50)
@@ -80,15 +100,26 @@ class JanelaPrincipal(QMainWindow):
     def montar_pedaleira(self):
         pagina = QWidget()
         rack = QVBoxLayout(pagina)
+        rack.setContentsMargins(10, 8, 10, 8)
+        rack.setSpacing(6)
+
         titulo = QLabel('Cadeia de sinal')
         titulo.setObjectName('sectionTitle')
         rack.addWidget(titulo)
 
         menu = QHBoxLayout()
+        menu.setSpacing(6)
         self.lista_efeitos = QComboBox()
-        for item in self.catalogo:
-            self.lista_efeitos.addItem(f"{item['categoria']} | {item['nome']}")
+        self.lista_efeitos.setIconSize(QSize(12, 12))
+        for i, item in enumerate(self.catalogo):
+            categoria = item.get('categoria', '')
+            cores = obter_cores_categoria(categoria)
+            icone = criar_icone_categoria(cores['destaque'])
+            self.lista_efeitos.addItem(icone, f"{categoria} | {item['nome']}")
+            self.lista_efeitos.setItemData(i, QColor(cores['fundo']), Qt.ItemDataRole.BackgroundRole)
+            self.lista_efeitos.setItemData(i, QColor(cores['destaque']), Qt.ItemDataRole.ForegroundRole)
         menu.addWidget(self.lista_efeitos, 1)
+
         adicionar = QPushButton('+ Adicionar pedal')
         adicionar.setObjectName('primary')
         adicionar.clicked.connect(self.adicionar_pedal)
@@ -97,7 +128,9 @@ class JanelaPrincipal(QMainWindow):
         arquivo.clicked.connect(self.carregar_ir)
         menu.addWidget(arquivo)
         rack.addLayout(menu)
+
         linha = QHBoxLayout()
+        linha.setSpacing(8)
         self.bypass = QCheckBox('Bypass geral')
         self.bypass.setChecked(self.ponte.bypass)
         self.bypass.toggled.connect(self.alterar_bypass)
@@ -117,12 +150,16 @@ class JanelaPrincipal(QMainWindow):
 
         self.area = QScrollArea()
         self.area.setWidgetResizable(True)
-        self.area.setMinimumHeight(290)
+        self.area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.area.setMinimumHeight(235)
+        self.area.setMaximumHeight(245)
         self.conteudo = QWidget()
         self.linha_pedais = QHBoxLayout(self.conteudo)
+        self.linha_pedais.setContentsMargins(8, 6, 8, 6)
+        self.linha_pedais.setSpacing(6)
         self.linha_pedais.setAlignment(Qt.AlignmentFlag.AlignLeft)
         self.area.setWidget(self.conteudo)
-        rack.addWidget(self.area, 2)
+        rack.addWidget(self.area)
 
         ganhos = QHBoxLayout()
         self.ganho_in, self.valor_in = self.criar_ganho(ganhos, 'Ganho IN', self.ponte.ganho_in)
@@ -130,12 +167,14 @@ class JanelaPrincipal(QMainWindow):
         self.ganho_in.valueChanged.connect(self.alterar_ganho_in)
         self.ganho_out.valueChanged.connect(self.alterar_ganho_out)
         rack.addLayout(ganhos)
+
         medidores = QHBoxLayout()
         self.medidor_in = MedidorAudio('IN')
         self.medidor_out = MedidorAudio('OUT')
         medidores.addWidget(self.medidor_in, 1)
         medidores.addWidget(self.medidor_out, 1)
         rack.addLayout(medidores)
+
         gravar = QHBoxLayout()
         self.botao_gravar = QPushButton('Gravar áudio')
         self.botao_gravar.clicked.connect(self.alternar_gravacao)
@@ -148,17 +187,19 @@ class JanelaPrincipal(QMainWindow):
         gravar.addWidget(self.tempo_gravacao, 1)
         rack.addLayout(gravar)
 
-        linha = QHBoxLayout()
-        linha.addWidget(QLabel('Monitor de sinal:'))
+        linha_mon = QHBoxLayout()
+        linha_mon.addWidget(QLabel('Monitor de sinal:'))
         self.monitor = QComboBox()
         self.monitor.currentIndexChanged.connect(self.trocar_monitor)
-        linha.addWidget(self.monitor, 1)
+        linha_mon.addWidget(self.monitor, 1)
         completo = QCheckBox('Espectro completo')
         completo.toggled.connect(self.alterar_espectro)
-        linha.addWidget(completo)
-        rack.addLayout(linha)
+        linha_mon.addWidget(completo)
+        rack.addLayout(linha_mon)
+
         self.grafico = GraficoSinal()
-        rack.addWidget(self.grafico, 3)
+        rack.addWidget(self.grafico, 1)
+
         rolagem = QScrollArea()
         rolagem.setWidgetResizable(True)
         rolagem.setWidget(pagina)
@@ -171,7 +212,7 @@ class JanelaPrincipal(QMainWindow):
         slider.setValue(int(valor))
         layout.addWidget(slider, 1)
         texto = QLabel(f'{valor:+g} dB')
-        texto.setMinimumWidth(56)
+        texto.setMinimumWidth(52)
         layout.addWidget(texto)
         return slider, texto
 
@@ -183,7 +224,12 @@ class JanelaPrincipal(QMainWindow):
         self.ponte.ganho_out = valor
         self.valor_out.setText(f'{valor:+g} dB')
 
+    def _ajustar_altura_area(self, mini_ativo):
+        self.area.setMinimumHeight(375 if mini_ativo else 235)
+        self.area.setMaximumHeight(385 if mini_ativo else 245)
+
     def atualizar_pedais(self):
+        scroll_anterior = self.area.horizontalScrollBar().value()
         self.cartoes = []
         while self.linha_pedais.count():
             item = self.linha_pedais.takeAt(0)
@@ -211,9 +257,11 @@ class JanelaPrincipal(QMainWindow):
             self.linha_pedais.addWidget(cartao)
             if i < total - 1:
                 self.linha_pedais.addWidget(QLabel('→'))
-        self.area.setMinimumHeight(610 if self.mini.isChecked() else 290)
+        self._ajustar_altura_area(self.mini.isChecked())
         self.linha_pedais.addWidget(QLabel('→ OUT'))
         self.linha_pedais.addStretch()
+        self.area.horizontalScrollBar().setValue(scroll_anterior)
+
         self.monitor.blockSignals(True)
         self.monitor.clear()
         self.monitor.addItem('Cadeia completa (IN / OUT)', -1)
@@ -221,6 +269,44 @@ class JanelaPrincipal(QMainWindow):
             self.monitor.addItem(f"{i + 1}. {pedal.item['nome']}", i)
         self.monitor.blockSignals(False)
         self.trocar_monitor()
+
+    def _escolher_item_menu(self):
+        menu = QMenu(self)
+        grupos = {}
+        for item in self.catalogo:
+            cat = item.get('categoria', 'Outros')
+            grupos.setdefault(cat, []).append(item)
+
+        for cat, itens in grupos.items():
+            cores = obter_cores_categoria(cat)
+            icone = criar_icone_categoria(cores['destaque'])
+            submenu = menu.addMenu(icone, cat)
+            for item in itens:
+                acao = submenu.addAction(icone, item['nome'])
+                acao.setData(item)
+
+        menu.addSeparator()
+        acao_ir = menu.addAction('Carregar IR (.wav)...')
+        acao_ir.setData('__IR__')
+
+        escolhida = menu.exec(QCursor.pos())
+        if escolhida is None:
+            return None
+
+        dados = escolhida.data()
+        if dados == '__IR__':
+            caminho, _ = QFileDialog.getOpenFileName(
+                self, 'Escolher resposta ao impulso', '', 'Áudio WAV (*.wav)'
+            )
+            if not caminho:
+                return None
+            return {
+                'nome': f'Gabinete ({Path(caminho).stem})',
+                'categoria': 'Neural/IR',
+                'modulo': 'gabinete',
+                'ir': caminho,
+            }
+        return dados
 
     def criar_pedal(self, item=None):
         if item is None:
@@ -243,14 +329,20 @@ class JanelaPrincipal(QMainWindow):
             self.area.horizontalScrollBar().setValue(self.area.horizontalScrollBar().maximum())
 
     def inserir_pedal(self, indice):
-        pedal = self.criar_pedal()
+        item = self._escolher_item_menu()
+        if item is None:
+            return
+        pedal = self.criar_pedal(item)
         if pedal is not None:
             with self.ponte.trava:
                 self.ponte.cadeia.inserir(indice, pedal)
             self.atualizar_pedais()
 
     def substituir_pedal(self, indice):
-        pedal = self.criar_pedal()
+        item = self._escolher_item_menu()
+        if item is None:
+            return
+        pedal = self.criar_pedal(item)
         if pedal is not None:
             with self.ponte.trava:
                 self.ponte.cadeia.substituir(indice, pedal)
@@ -271,8 +363,8 @@ class JanelaPrincipal(QMainWindow):
             self.ponte.cadeia[indice].efeito.ativo = ativo
 
     def alterar_parametro(self, indice, chave, valor):
-        # O setter do grupo só altera um valor numérico. Não precisa parar o áudio.
-        self.ponte.cadeia[indice].efeito.definir_parametro(chave, valor)
+        with self.ponte.trava:
+            self.ponte.cadeia[indice].efeito.definir_parametro(chave, valor)
 
     def restaurar_pedal(self, indice):
         antigo = self.ponte.cadeia[indice]
@@ -289,7 +381,7 @@ class JanelaPrincipal(QMainWindow):
 
     def alterar_mini(self, ativo):
         self.ponte.mudar_mini(ativo)
-        self.area.setMinimumHeight(610 if ativo else 290)
+        self._ajustar_altura_area(ativo)
         for cartao in self.cartoes:
             cartao.mini.setVisible(ativo)
             cartao.mini.atualizar([], [], self.ponte.taxa)
@@ -389,8 +481,15 @@ class JanelaPrincipal(QMainWindow):
         self.ponte.escolher_monitor(monitor)
         self.grafico.limpar()
 
+    def atualizar_texto_mudo(self, mudo):
+        if mudo:
+            self.mudo.setText('●  SAÍDA SILENCIADA AO AFINAR')
+        else:
+            self.mudo.setText('○  SOM LIMPO ATIVO AO AFINAR')
+
     def alterar_mudo(self, mudo):
         self.ponte.mudo = mudo
+        self.atualizar_texto_mudo(mudo)
 
     def trocar_aba(self, indice):
         self.ponte.mudar_modo(indice == 1)
@@ -412,13 +511,14 @@ class JanelaPrincipal(QMainWindow):
         if self.abas.currentIndex() == 1:
             self.afinador.atualizar(self.ponte.atualizar_afinacao())
         else:
-            indice = self.monitor.currentData()
-            if indice is None or indice == -1:
-                blocos = self.ponte.blocos
-            else:
-                blocos = self.ponte.cadeia[indice].blocos
-            entrada, saida = juntar_blocos(blocos)
-            self.grafico.atualizar(entrada, saida, self.ponte.taxa)
+            if self.contador_tela % 2 == 0:
+                indice = self.monitor.currentData()
+                if indice is None or indice == -1:
+                    blocos = self.ponte.blocos
+                else:
+                    blocos = self.ponte.cadeia[indice].blocos
+                entrada, saida = juntar_blocos(blocos)
+                self.grafico.atualizar(entrada, saida, self.ponte.taxa)
             if self.mini.isChecked() and self.contador_tela % 4 == 0:
                 for cartao, pedal in zip(self.cartoes, self.ponte.cadeia):
                     entrada, saida = juntar_blocos(pedal.blocos)

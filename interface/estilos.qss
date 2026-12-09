@@ -26,9 +26,34 @@ QSlider::groove:horizontal { height: 5px; background: #39434e; border-radius: 2p
 QSlider::handle:horizontal { background: #e2b96d; width: 13px; margin: -4px 0; border-radius: 6px; }
 QProgressBar { background: #303942; border: none; border-radius: 2px; min-height: 5px; }
 QProgressBar::chunk { background: #76bea5; border-radius: 2px; }
-QMenu { background: #232b34; border: 1px solid #454f5b; }
-QMenu::item { padding: 8px 25px; }
+QMenu { background: #232b34; border: 1px solid #454f5b; border-radius: 6px; padding: 4px 0; }
+QMenu::icon { padding-left: 10px; }
+QMenu::item { padding: 5px 22px 5px 10px; }
 QMenu::item:selected { background: #3b4651; }
+QMenu::separator { height: 1px; background: #39434e; margin: 4px 8px; }
 QStatusBar { color: #9aa5b0; font-size: 12px; }
 QPushButton#primary:disabled { background: #393b3d; border-color: #45484c; color: #878b91; }
 QComboBox QAbstractItemView { background: #252c34; color: #e4e7ea; selection-background-color: #4a515b; }
+QPushButton#muteButton {
+    background: #1b222a;
+    color: #9aa5b0;
+    border: 1px solid #39434e;
+    border-radius: 17px;
+    padding: 9px 24px;
+    min-width: 260px;
+    font-weight: 700;
+    letter-spacing: 0.6px;
+}
+QPushButton#muteButton:hover {
+    background: #252c34;
+    border-color: #79818c;
+    color: #e4e7ea;
+}
+QPushButton#muteButton:checked {
+    background: #2b2419;
+    color: #e2b96d;
+    border: 1px solid #e2b96d;
+}
+QPushButton#muteButton:checked:hover {
+    background: #362d1f;
+}

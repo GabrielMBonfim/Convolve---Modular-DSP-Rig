@@ -95,53 +95,65 @@ class PonteAudio:
 
     def callback(self, indata, outdata, frames, time_info, status):
         inicio = perf_counter()
-        if status:
-            self.aviso = str(status)
-            self.falhas += 1
-        entrada = indata[:, self.canal].copy()
-        saida = np.zeros_like(entrada)
-        pico_saida = 0.0
-        # Edições da estrutura da cadeia não devem bloquear o callback.
-        if not self.trava.acquire(blocking=False):
-            self.blocos_perdidos += 1
-        else:
-            try:
-                if self.modo_afinador:
-                    if not self.mudo:
-                        saida = entrada.copy()
-                else:
-                    sinal = entrada * (10 ** (self.ganho_in / 20))
-                    if self.bypass:
-                        saida = sinal
+        try:
+            if status:
+                self.aviso = str(status)
+                self.falhas += 1
+
+            entrada = indata[:, self.canal].copy()
+            saida = np.zeros_like(entrada)
+            pico_saida = 0.0
+
+            if not self.trava.acquire(blocking=False):
+                self.blocos_perdidos += 1
+            else:
+                try:
+                    if self.modo_afinador:
+                        if not self.mudo:
+                            saida = entrada.copy()
                     else:
-                        saida = self.cadeia.processar(sinal)
-                saida = saida * (10 ** (self.ganho_out / 20))
-                pico_saida = float(np.max(np.abs(saida)))
-                if not np.all(np.isfinite(saida)):
-                    raise ValueError('O processamento gerou amostras inválidas.')
-                saida = np.clip(saida, -1.0, 1.0).astype(np.float32)
-            except Exception as erro:
-                outdata.fill(0)
-                self.erro = str(erro)
-                raise motor_audio.sd.CallbackAbort from erro
-            finally:
-                self.trava.release()
-        outdata[:] = saida[:, None]
-        pico_in = float(np.max(np.abs(entrada)))
-        self.picos = (pico_in, pico_saida)
-        self.clipping = (pico_in >= 1.0, pico_saida >= 1.0)
-        agora = perf_counter()
-        clip_in, clip_out = self.ultimo_clip
-        if self.clipping[0]:
-            clip_in = agora
-        if self.clipping[1]:
-            clip_out = agora
-        self.ultimo_clip = (clip_in, clip_out)
-        self.blocos = (self.blocos + ((entrada, saida),))[-self.max_blocos:]
-        with self.trava_gravacao:
-            if self.gravacao is not None:
-                self.gravacao.adicionar(entrada, saida)
-        self.tempo_bloco = (perf_counter() - inicio) * 1000
+                        sinal = entrada * (10 ** (self.ganho_in / 20))
+                        if self.bypass:
+                            saida = sinal
+                        else:
+                            saida = self.cadeia.processar(sinal)
+
+                    saida = saida * (10 ** (self.ganho_out / 20))
+                    pico_saida = float(np.max(np.abs(saida)))
+                    if not np.all(np.isfinite(saida)):
+                        raise ValueError('O processamento gerou amostras inválidas.')
+                    saida = np.clip(saida, -1.0, 1.0).astype(np.float32)
+                finally:
+                    self.trava.release()
+
+            outdata[:] = saida[:, None]
+            pico_in = float(np.max(np.abs(entrada)))
+            self.picos = (pico_in, pico_saida)
+            self.clipping = (pico_in >= 1.0, pico_saida >= 1.0)
+
+            agora = perf_counter()
+            clip_in, clip_out = self.ultimo_clip
+            if self.clipping[0]:
+                clip_in = agora
+            if self.clipping[1]:
+                clip_out = agora
+            self.ultimo_clip = (clip_in, clip_out)
+
+            self.blocos = (self.blocos + ((entrada, saida),))[-self.max_blocos:]
+
+            # Evita bloquear o callback de áudio esperando a trava de gravação
+            if self.gravacao is not None and self.trava_gravacao.acquire(blocking=False):
+                try:
+                    if self.gravacao is not None:
+                        self.gravacao.adicionar(entrada, saida)
+                finally:
+                    self.trava_gravacao.release()
+
+            self.tempo_bloco = (perf_counter() - inicio) * 1000
+        except Exception as erro:
+            outdata.fill(0)
+            self.erro = f'{type(erro).__name__}: {erro}'
+            raise motor_audio.sd.CallbackAbort from erro
 
     def iniciar_gravacao(self):
         gravacao = Gravacao(self.taxa)
@@ -233,7 +245,7 @@ def abrir_stream(id_entrada, id_saida, canal, taxa=44100, api='Windows WDM-KS', 
     if not 0 <= canal < n_entrada or n_saida < 1:
         raise ValueError('Canal de áudio inválido.')
 
-    latencia = 0.01
+    latencia = max(0.015, buffer / taxa * 1.5)
     if api == 'Windows WASAPI':
         n_entrada = canal + 1
         latencia = 'low'
