@@ -211,7 +211,7 @@ class JanelaPrincipal(QMainWindow):
             self.linha_pedais.addWidget(cartao)
             if i < total - 1:
                 self.linha_pedais.addWidget(QLabel('→'))
-        self.area.setMinimumHeight(450 if self.mini.isChecked() else 290)
+        self.area.setMinimumHeight(610 if self.mini.isChecked() else 290)
         self.linha_pedais.addWidget(QLabel('→ OUT'))
         self.linha_pedais.addStretch()
         self.monitor.blockSignals(True)
@@ -289,7 +289,7 @@ class JanelaPrincipal(QMainWindow):
 
     def alterar_mini(self, ativo):
         self.ponte.mudar_mini(ativo)
-        self.area.setMinimumHeight(450 if ativo else 290)
+        self.area.setMinimumHeight(610 if ativo else 290)
         for cartao in self.cartoes:
             cartao.mini.setVisible(ativo)
             cartao.mini.atualizar([], [], self.ponte.taxa)

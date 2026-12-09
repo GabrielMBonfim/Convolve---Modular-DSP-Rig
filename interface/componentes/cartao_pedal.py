@@ -69,8 +69,8 @@ class CartaoPedal(QFrame):
         self.indice = indice
         efeito = pedal.efeito
         self.setObjectName('pedal')
-        self.setMinimumWidth(235)
-        self.setMaximumWidth(310)
+        self.setMinimumWidth(245)
+        self.setMaximumWidth(320)
         layout = QVBoxLayout(self)
         topo = QHBoxLayout()
         topo.addWidget(QLabel(f'{indice + 1:02d} | {efeito.categoria}'))
