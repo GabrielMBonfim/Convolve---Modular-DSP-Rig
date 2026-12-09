@@ -1,14 +1,31 @@
 # Efeitos de Saturação (Waveshaping): Overdrive (Soft Clipping) e Fuzz (Hard Clipping)
 
 '''
-    Saturação é um processo não-linear: nós "esmagamos" os picos da onda da guitarra
-    para gerar novos harmônicos (o som sujo do rock).
+    Efeitos de saturação são processos não-lineares: em vez de apenas alterar o volume,
+    deformam o formato da onda da guitarra para gerar novos harmônicos no espectro.
 
-    Controles clássicos de pedal de guitarra:
-    - ganho / fuzz : quantidade de distorção
-    - tone         : filtro passa-baixas (controla o brilho / corta agudos estridentes)
-    - level        : volume final de saída do pedal
+    1. Overdrive (Soft Clipping - estilo valvulado):
+       - Arredonda os picos suavemente com tangente hiperbólica (mantém a dinâmica da palhetada).
+       - Fórmula: y[n] = tanh(ganho * x[n])
+
+    2. Fuzz (Hard Clipping Assimétrico - estilo Big Muff):
+       - Corta os picos de forma brusca (onda quase quadrada) com leve deslocamento (bias)
+         para gerar harmônicos pares, e depois remove o nível DC gerado.
+       - Fórmula: y[n] = (clip(fuzz * x[n] + bias, -corte, corte) - clip(bias, -corte, corte)) / corte
+
+    3. Filtro Tone (usado no Overdrive e no Fuzz):
+       - Filtro passa-baixas IIR de 1ª ordem para domar os agudos gerados pela saturação.
+       - Fórmula: y[n] = alpha * x[n] + (1 - alpha) * y[n-1]
+         onde alpha = 1 - exp(-2 * pi * freq_corte / fs)
+
+    4. Bitcrusher (Quantização + Aliasing - som 8-bit):
+       - Eixo vertical (Bits): reduz os degraus de amplitude, gerando ruído de quantização.
+         Fórmula: q[n] = round(x[n] * L) / L,   onde L = 2^(bits - 1)
+       - Eixo horizontal (Redução): subamostra sem filtro anti-aliasing (Sample & Hold),
+         violando Nyquist de propósito para dobrar agudos de volta no espectro (Aliasing).
+         Fórmula: y[n] = q[M * floor(n / M)],   onde M = fator de redução
 '''
+
 
 import numpy as np
 from scipy.signal import lfilter
@@ -108,12 +125,47 @@ class Fuzz(EfeitoBase):
         self._zi = np.zeros(1)
 
 
+class Bitcrusher(EfeitoBase):
+    """Efeito Lo-Fi / 8-bit: redução de bits (quantização) e taxa de amostragem (aliasing)."""
+
+    def __init__(self, taxa_amostragem=44100):
+        super().__init__("Bitcrusher", "Saturação", taxa_amostragem)
+        self.parametros = {
+            "bits":    {"valor": 6.0, "min": 2.0, "max": 16.0, "passo": 1.0,  "unidade": "b"},
+            "reducao": {"valor": 6.0, "min": 1.0, "max": 30.0, "passo": 1.0,  "unidade": "x"},
+            "mix":     {"valor": 1.0, "min": 0.0, "max": 1.0,  "passo": 0.05, "unidade": "%"},
+        }
+
+    def processar(self, bloco):
+        bits = self.parametros["bits"]["valor"]
+        fator = int(self.parametros["reducao"]["valor"])
+        mix = self.parametros["mix"]["valor"]
+
+        # 1. Quantização (Bit Depth Reduction): reduz o número de degraus verticais da onda
+        #    Formula: niveis = 2^(bits - 1)  ->  y = round(x * niveis) / niveis
+        niveis = 2.0 ** (bits - 1.0)
+        quantizado = np.round(bloco * niveis) / niveis
+
+        # 2. Subamostragem sem anti-aliasing (Sample & Hold):
+        #    Pega 1 amostra a cada 'fator' e repete ela congelada, gerando Aliasing (som 8-bit)
+        if fator > 1:
+            amostras_pegas = quantizado[::fator]
+            esmagado = np.repeat(amostras_pegas, fator)[:len(bloco)]
+        else:
+            esmagado = quantizado
+
+        # 3. Mix (Dry/Wet): permite misturar a guitarra limpa com o som robótico
+        return (1.0 - mix) * bloco + (mix * esmagado)
+
+
 # --- TESTE DIRETO NA PEDALEIRA ---
 if __name__ == "__main__":
     from processamento.bancada_efeito import testar_efeito
 
     overdrive = Overdrive()
+    overdrive.ativo = False
     fuzz = Fuzz()
-    fuzz.ativo = False  # começa com o Fuzz desligado
+    fuzz.ativo = False
+    bitcrusher = Bitcrusher()
 
-    testar_efeito([overdrive, fuzz])
+    testar_efeito([overdrive, fuzz, bitcrusher])
