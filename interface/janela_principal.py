@@ -38,7 +38,7 @@ class JanelaPrincipal(QMainWindow):
         self.cartoes = []
         self.gravacao_pendente = None
         self.setWindowTitle('Convolve - Modular DSP Rig')
-        self.resize(1150, 820)
+        self.resize(1180, 820)
         self.setMinimumSize(680, 600)
 
         central = QWidget()
@@ -93,9 +93,10 @@ class JanelaPrincipal(QMainWindow):
         self.atualizar_pedais()
         self.atualizar_estado()
 
+        # 33 ms (~30 FPS) para medidores e gráficos fluidos
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.atualizar_tela)
-        self.timer.start(50)
+        self.timer.start(33)
 
     def montar_pedaleira(self):
         pagina = QWidget()
@@ -151,11 +152,10 @@ class JanelaPrincipal(QMainWindow):
         self.area = QScrollArea()
         self.area.setWidgetResizable(True)
         self.area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.area.setMinimumHeight(235)
-        self.area.setMaximumHeight(245)
+        self._ajustar_altura_area(self.ponte.mini)
         self.conteudo = QWidget()
         self.linha_pedais = QHBoxLayout(self.conteudo)
-        self.linha_pedais.setContentsMargins(8, 6, 8, 6)
+        self.linha_pedais.setContentsMargins(8, 5, 8, 5)
         self.linha_pedais.setSpacing(6)
         self.linha_pedais.setAlignment(Qt.AlignmentFlag.AlignLeft)
         self.area.setWidget(self.conteudo)
@@ -225,8 +225,7 @@ class JanelaPrincipal(QMainWindow):
         self.valor_out.setText(f'{valor:+g} dB')
 
     def _ajustar_altura_area(self, mini_ativo):
-        self.area.setMinimumHeight(375 if mini_ativo else 235)
-        self.area.setMaximumHeight(385 if mini_ativo else 245)
+        self.area.setFixedHeight(372 if mini_ativo else 232)
 
     def atualizar_pedais(self):
         scroll_anterior = self.area.horizontalScrollBar().value()
@@ -511,15 +510,14 @@ class JanelaPrincipal(QMainWindow):
         if self.abas.currentIndex() == 1:
             self.afinador.atualizar(self.ponte.atualizar_afinacao())
         else:
-            if self.contador_tela % 2 == 0:
-                indice = self.monitor.currentData()
-                if indice is None or indice == -1:
-                    blocos = self.ponte.blocos
-                else:
-                    blocos = self.ponte.cadeia[indice].blocos
-                entrada, saida = juntar_blocos(blocos)
-                self.grafico.atualizar(entrada, saida, self.ponte.taxa)
-            if self.mini.isChecked() and self.contador_tela % 4 == 0:
+            indice = self.monitor.currentData()
+            if indice is None or indice == -1:
+                blocos = self.ponte.blocos
+            else:
+                blocos = self.ponte.cadeia[indice].blocos
+            entrada, saida = juntar_blocos(blocos)
+            self.grafico.atualizar(entrada, saida, self.ponte.taxa)
+            if self.mini.isChecked():
                 for cartao, pedal in zip(self.cartoes, self.ponte.cadeia):
                     entrada, saida = juntar_blocos(pedal.blocos)
                     cartao.mini.atualizar(entrada, saida, self.ponte.taxa)
@@ -530,7 +528,7 @@ class JanelaPrincipal(QMainWindow):
         clip_in, clip_out = self.ponte.ultimo_clip
         self.medidor_in.atualizar(self.ponte.picos[0], agora - clip_in < 0.5)
         self.medidor_out.atualizar(self.ponte.picos[1], agora - clip_out < 0.5)
-        if self.contador_tela % 4 == 0:
+        if self.contador_tela % 8 == 0:
             tempo = self.ponte.tempo_bloco
             limite = 1000 * self.ponte.buffer / self.ponte.taxa
             carga = self.stream.stream.cpu_load * 100
